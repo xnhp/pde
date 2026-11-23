@@ -124,6 +124,12 @@ These warnings do not always block test execution.
 
 Note that for `tests` launches, the `testPluginName` is the main bundle and _not_ the `.tests` fragment bundle.
 
+PDE startup is slow, so put several test classes in one `tests` entry instead of one `pde test` launch per class:
+- Omit `className` and pass `-classnames <fqcn> <fqcn> ...` in `programArgs`. With `className` set, pde adds `-classname` and ignores the extra classes.
+- For classes from several host bundles, also pass `-testpluginnames <host> <host> ...`.
+- Use one entry per `runner`: junit4 and junit5 classes need separate launches.
+- The classes share one JVM and can see each other's static state. Rerun a class alone before you trust a failure that only shows up in the batch.
+
 # Local workspace hygiene
 
 If `pde.yaml` is created only for local issue execution, leave it uncommitted unless explicitly requested.
