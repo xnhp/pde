@@ -117,6 +117,40 @@ class EcjCompilerTest {
     assertTrue(result.warnings.single().contains("factorypath"), "Warning should name the factorypath")
   }
 
+  @Test
+  fun `newer class files on the classpath are reported only when the compile fails`() {
+    val newerJar = temp.newFile("java21.jar")
+    JarOutputStream(newerJar.outputStream()).use { jar ->
+      jar.putNextEntry(JarEntry("com/example/Newer.class"))
+      jar.write(byteArrayOf(0xCA.toByte(), 0xFE.toByte(), 0xBA.toByte(), 0xBE.toByte(), 0, 0, 0, 65))
+      jar.closeEntry()
+    }
+    fun compile(name: String, source: String): BundleCompileResult {
+      val bundle = temp.newFolder(name).toPath()
+      val srcDir = bundle.resolve("src").also { it.toFile().mkdirs() }
+      srcDir.resolve("Dummy.java").toFile().writeText(source)
+      val spec = specFor(
+        bsn = "demo.$name",
+        bundle = bundle,
+        srcDir = srcDir,
+        classpath = listOf(newerJar.absolutePath),
+        ownClasspath = emptyList()
+      ).copy(executionEnvironment = "JavaSE-17")
+      return EcjCompiler().compile(spec)
+    }
+
+    val passing = compile("classfile-ok", "class Dummy {}")
+    assertTrue(passing.success, passing.output)
+    assertTrue(passing.warnings.isEmpty(), "A compile that succeeds needs no explanation: ${passing.warnings}")
+
+    val failing = compile("classfile-fail", "class Dummy { missing.Type field; }")
+    assertFalse(failing.success, "An unresolved type must fail the compile")
+    val warning = failing.warnings.single()
+    assertTrue(warning.contains("newer Java version"), warning)
+    assertTrue(warning.contains("Target: Java 17 (BREE JavaSE-17); max classfile version 61."), warning)
+    assertTrue(warning.contains("${newerJar.absolutePath}: com/example/Newer.class (major 65)"), warning)
+  }
+
   private fun processorJar(name: String): File {
     val jarFile = temp.newFile(name)
     JarOutputStream(jarFile.outputStream()).use { jar ->
