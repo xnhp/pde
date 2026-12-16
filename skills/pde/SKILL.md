@@ -57,6 +57,10 @@ Do not chain these commands unless you intentionally want a single combined fail
 `pde target install`: This installs dependencies into the p2 profile in the issue dir.
 First run in a new issue dir is slow (downloads the target platform into the shared bundle pool) and needs VPN for the internal p2 site `jenkins.devops.knime.com`. On a timeout, start the VPN yourself (`vpn-start`, alias for `openvpn3 session-start --config knime`, usually no interactive auth) and retry once before asking.
 
+One install per issue dir, run once from the issue root with the issue-root `pde.yaml`. Agents working in parallel, in the issue dir or in forks, each get a `pde.<area>.yaml` in the issue (or fork) root with `includes: [../target.yaml]` and `target.p2Path` / `target.install` set to the absolute paths of the issue root's `.target/p2` and `.target/install`. They run `pde compile pde.<area>.yaml` and never `pde target install`; no `pde.yaml` or `.target/` in repo roots. Before dispatching agents that build with pde, set this up and tell each agent its file.
+
+Refreshing an issue dir's install (e.g. when master needs newer nightly bundles) needs no OK if you validate the result (health check, compile, a few tests). Check first that it resolves the shared `bundlePool` of `~/Desktop/issues/target.yaml`, so nothing downloads twice, and don't overlap it with other pde runs of the issue dir. Never point a config at another issue dir's install.
+
 ## Troubleshooting
 
 - If you see `Can't download artifact ... from .../composites/master`, first verify VPN and repository reachability, then retry.
