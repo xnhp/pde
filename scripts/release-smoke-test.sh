@@ -26,8 +26,14 @@ n=0
 
 step() { printf '\n==> %s\n' "$*"; }
 
+# Set to 1 to also fail a run whose output contains a Java stack frame: a passing command that prints
+# an exception stack (e.g. from a bundle's stop() at Equinox shutdown) looks broken to its users.
+forbid_stack=0
+stack_frame='^[[:space:]]+at [[:alnum:]_$.]+\('
+
 # run <description> <expected exit|any> <pattern or ''> <command...>: runs the command with its
-# output in $LOGS, and checks the exit code and that the output matches the pattern.
+# output in $LOGS, and checks the exit code, that the output matches the pattern and, with
+# forbid_stack=1, that it has no stack trace.
 run() {
   local desc=$1 expected=$2 pattern=$3
   shift 3
@@ -39,14 +45,20 @@ run() {
   local ok=1
   if [[ $expected != any && $code -ne $expected ]]; then ok=0; fi
   if [[ -n $pattern ]] && ! grep -qE -- "$pattern" "$log"; then ok=0; fi
+  local stack=''
+  if [[ $forbid_stack -eq 1 ]] && grep -qE -- "$stack_frame" "$log"; then ok=0; stack=', no stack trace'; fi
   if [[ $ok -eq 1 ]]; then
     passed=$((passed + 1))
     printf '  PASS  %s (exit %s)\n' "$desc" "$code"
   else
     failed=$((failed + 1))
     failures+=("$desc")
-    printf '  FAIL  %s (exit %s, expected %s%s); log: %s\n' "$desc" "$code" "$expected" "${pattern:+, output matching /$pattern/}" "$log"
-    tail -n 15 "$log" | sed 's/^/        /'
+    printf '  FAIL  %s (exit %s, expected %s%s%s); log: %s\n' "$desc" "$code" "$expected" "${pattern:+, output matching /$pattern/}" "$stack" "$log"
+    if [[ -n $stack ]]; then
+      grep -m 1 -B 3 -A 6 -E -- "$stack_frame" "$log" | sed 's/^/        /'
+    else
+      tail -n 15 "$log" | sed 's/^/        /'
+    fi
   fi
 }
 
@@ -100,7 +112,8 @@ step "3. Install the runtime from the archive"
 run "runtimes install --from" 0 "Installed pde runtime $VERSION" "$PDE" runtimes install --from "$ARCHIVE"
 run "runtimes status" 0 'runtime: +installed' "$PDE" runtimes status
 
-step "4. Optional commands on the fixture project"
+step "4. Optional commands on the fixture project (none may print a stack trace)"
+forbid_stack=1
 run "jdt-workspace init" 0 'Workspace setup complete' "$PDE" jdt-workspace init
 run "jdt-workspace build" 0 '' "$PDE" jdt-workspace build
 run "api-baseline check" any 'report|API|analy' "$PDE" api-baseline check --baseline-root "$PROJECT/.target/install"
@@ -110,6 +123,8 @@ run "format fix" 0 '' "$PDE" format fix --profile formatter.prefs smoke.bundle.t
 run "format check after fix" 0 '' "$PDE" format check --profile formatter.prefs smoke.bundle.tests
 run "lsp init" 0 'Generated .project/.classpath' "$PDE" lsp init
 check "lsp init wrote smoke.bundle/.classpath" test -f "$PROJECT/smoke.bundle/.classpath"
+
+forbid_stack=0
 
 if [[ ${PDE_SMOKE_DOWNLOAD:-} == 1 ]]; then
   step "5. Download path: pde runtimes install from the published release"

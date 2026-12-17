@@ -2279,8 +2279,9 @@ private fun runEquinoxApp(
  *
  * The runtime's `plugins/` directory is shared and never written to. Each application gets its own configuration and
  * `-data` area under `<outputRoot>/runtime/<application>/`, whose `bundles.info` points into the shared `plugins/`.
- * A stamp file records which runtime the configuration was written for; while it matches, the configuration area
- * (bundle caches, resolver state) is reused. [cleanRuntime] or a different runtime rewrites it.
+ * A stamp file records which runtime, and which version of this configuration layout, the configuration was written
+ * for; while it matches, the configuration area (bundle caches, resolver state) is reused. [cleanRuntime], a different
+ * runtime or a new layout rewrites it.
  */
 internal fun resolveInstalledEquinoxAppRuntime(
   outputRoot: Path,
@@ -2298,7 +2299,8 @@ internal fun resolveInstalledEquinoxAppRuntime(
   val appRoot = outputRoot.resolve("runtime").resolve(applicationId)
   val configurationDir = appRoot.resolve("configuration")
   val stampFile = appRoot.resolve(EQUINOX_RUNTIME_STAMP_FILE)
-  val stamp = "runtime=${installed.dir.toAbsolutePath().normalize()}\nversion=${installed.version}\n"
+  val stamp = "runtime=${installed.dir.toAbsolutePath().normalize()}\nversion=${installed.version}\n" +
+    "layout=$EQUINOX_RUNTIME_CONFIGURATION_LAYOUT\n"
   val upToDate = !cleanRuntime && Files.isRegularFile(configurationDir.resolve("config.ini")) &&
     runCatching { Files.readString(stampFile, StandardCharsets.UTF_8) }.getOrNull() == stamp
   if (!upToDate) {
@@ -2334,6 +2336,13 @@ private fun resolvePackagedApiAnalyzerRuntime(outputRoot: Path): ApiAnalyzerRunt
   }
 
 internal const val EQUINOX_RUNTIME_STAMP_FILE = ".runtime-stamp"
+
+/**
+ * The version of the configuration [ensureEquinoxAppRuntimeConfiguration] writes. Raise it when the configuration
+ * changes in a way the framework's persisted state doesn't pick up by itself, such as which bundles are marked
+ * started: Equinox keeps a bundle's start setting in its storage, so a rewritten `bundles.info` alone doesn't undo it.
+ */
+private const val EQUINOX_RUNTIME_CONFIGURATION_LAYOUT = 2
 
 private fun recreateDirectory(path: Path) {
   if (Files.exists(path)) {
@@ -2380,10 +2389,23 @@ private fun writeEquinoxAppConfigIni(configIni: Path, runtimeRoot: Path, bundles
   )
 }
 
+/**
+ * Lists every bundle of the shared runtime in `bundles.info` and marks it started unless it has a lazy activation
+ * policy. A lazy bundle is left unmarked, so Equinox keeps its activation policy and activates it on first use; the
+ * exception is `org.eclipse.core.runtime`, which the application launcher needs started, as in Eclipse's own
+ * configurations. Marking a lazy bundle started makes simpleconfigurator start it eagerly, and with no lazy bundle
+ * left Equinox stops the bundles at framework shutdown in reverse install order instead of reverse dependency order:
+ * `org.eclipse.equinox.registry` then stops before `org.eclipse.debug.core`, whose `stop()` reads the extension
+ * registry.
+ */
 private fun writeEquinoxAppBundlesInfo(bundlesInfo: Path, plugins: Path) {
   val entries = Files.list(plugins).use { stream ->
     stream
-      .map { path -> readRuntimeBundleMetadata(path)?.let { metadata -> RuntimeBundleEntry(metadata.bsn, metadata.version, runtimeBundleLocation(path)) } }
+      .map { path ->
+        readRuntimeBundleMetadata(path)?.let { metadata ->
+          RuntimeBundleEntry(metadata.bsn, metadata.version, runtimeBundleLocation(path), started = !metadata.lazy || metadata.bsn == "org.eclipse.core.runtime")
+        }
+      }
       .filter { it != null }
       .map { it!! }
       .filter { it.bsn != "org.eclipse.equinox.launcher" }
@@ -2392,7 +2414,7 @@ private fun writeEquinoxAppBundlesInfo(bundlesInfo: Path, plugins: Path) {
   }
   Files.writeString(
     bundlesInfo,
-    (listOf("#version=1") + entries.map { "${it.bsn},${it.version},${it.location},4,true" })
+    (listOf("#version=1") + entries.map { "${it.bsn},${it.version},${it.location},4,${it.started}" })
       .joinToString(System.lineSeparator()) + System.lineSeparator(),
     StandardCharsets.UTF_8
   )
@@ -2412,7 +2434,8 @@ private fun readRuntimeBundleMetadata(path: Path): RuntimeBundleMetadata? {
   val bsn = attrs.getValue("Bundle-SymbolicName")?.substringBefore(';')?.trim().orEmpty()
   val version = attrs.getValue("Bundle-Version")?.trim().orEmpty()
   if (bsn.isBlank() || version.isBlank()) return null
-  return RuntimeBundleMetadata(bsn, version)
+  val lazy = attrs.getValue("Bundle-ActivationPolicy")?.substringBefore(';')?.trim() == "lazy"
+  return RuntimeBundleMetadata(bsn, version, lazy)
 }
 
 private fun runtimeBundleLocation(path: Path): String {
@@ -2420,8 +2443,8 @@ private fun runtimeBundleLocation(path: Path): String {
   return if (Files.isDirectory(path) && !uri.endsWith("/")) "$uri/" else uri
 }
 
-private data class RuntimeBundleMetadata(val bsn: String, val version: String)
-private data class RuntimeBundleEntry(val bsn: String, val version: String, val location: String)
+private data class RuntimeBundleMetadata(val bsn: String, val version: String, val lazy: Boolean)
+private data class RuntimeBundleEntry(val bsn: String, val version: String, val location: String, val started: Boolean)
 
 private fun resolveP2DirectorLauncher(
   installPath: Path?,

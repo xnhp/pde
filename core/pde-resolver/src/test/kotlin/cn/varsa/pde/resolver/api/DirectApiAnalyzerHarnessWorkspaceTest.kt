@@ -587,10 +587,12 @@ class DirectApiAnalyzerHarnessWorkspaceTest {
     )
   }
 
+  // Marks bundles started as the CLI does (writeEquinoxAppBundlesInfo in pde-launch-engine): lazy bundles keep
+  // their activation policy, so the framework stops the bundles in dependency order at shutdown.
   private fun writeBundlesInfo(bundlesInfo: Path, plugins: Path) {
     val entries = Files.list(plugins).use { stream ->
       stream
-        .map { path -> readBundleMetadata(path)?.let { metadata -> BundleEntry(metadata.bsn, metadata.version, bundleLocation(path)) } }
+        .map { path -> readBundleMetadata(path)?.let { metadata -> BundleEntry(metadata.bsn, metadata.version, bundleLocation(path), started = !metadata.lazy || metadata.bsn == "org.eclipse.core.runtime") } }
         .filter { it != null }
         .map { it!! }
         .filter { it.bsn != "org.eclipse.equinox.launcher" }
@@ -598,7 +600,7 @@ class DirectApiAnalyzerHarnessWorkspaceTest {
         .toList()
     }
     bundlesInfo.writeText(
-      (listOf("#version=1") + entries.map { "${it.bsn},${it.version},${it.location},4,true" })
+      (listOf("#version=1") + entries.map { "${it.bsn},${it.version},${it.location},4,${it.started}" })
         .joinToString(System.lineSeparator()) + System.lineSeparator(),
       java.nio.charset.StandardCharsets.UTF_8
     )
@@ -623,12 +625,13 @@ class DirectApiAnalyzerHarnessWorkspaceTest {
     val bsn = attrs.getValue("Bundle-SymbolicName")?.substringBefore(';')?.trim().orEmpty()
     val version = attrs.getValue("Bundle-Version")?.trim().orEmpty()
     if (bsn.isBlank() || version.isBlank()) return null
-    return BundleMetadata(bsn, version)
+    val lazy = attrs.getValue("Bundle-ActivationPolicy")?.substringBefore(';')?.trim() == "lazy"
+    return BundleMetadata(bsn, version, lazy)
   }
 
   private fun javaExecutable(): Path = Path.of(System.getProperty("java.home"), "bin", if (System.getProperty("os.name").startsWith("Windows")) "java.exe" else "java")
 
   private data class RuntimePaths(val config: Path, val workspace: Path, val launcher: Path)
-  private data class BundleMetadata(val bsn: String, val version: String)
-  private data class BundleEntry(val bsn: String, val version: String, val location: String)
+  private data class BundleMetadata(val bsn: String, val version: String, val lazy: Boolean)
+  private data class BundleEntry(val bsn: String, val version: String, val location: String, val started: Boolean)
 }

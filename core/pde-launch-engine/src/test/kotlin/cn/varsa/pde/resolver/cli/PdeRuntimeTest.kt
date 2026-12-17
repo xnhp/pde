@@ -257,6 +257,42 @@ class PdeRuntimeTest {
   }
 
   @Test
+  fun `equinox launch configuration leaves lazy bundles to their activation policy`() {
+    val runtime = runtime()
+    runtime.installFromArchive(
+      writeFakeRuntimeArchive(
+        tmp.root.toPath().resolve("r.zip"), "1.2.3",
+        lazyBundles = listOf("org.eclipse.core.runtime" to "3.32.0", "org.eclipse.debug.core" to "3.22.0")
+      )
+    )
+    val config = assertNotNull(resolveInstalledEquinoxAppRuntime(tmp.newFolder("out").toPath(), JDT_BUILD_APPLICATION_ID, "b", pdeRuntime = runtime))
+      .configurationDir
+    val startMarks = Files.readAllLines(config.resolve("org.eclipse.equinox.simpleconfigurator/bundles.info"))
+      .filterNot { it.startsWith("#") }
+      .associate { line -> line.split(',').let { it[0] to it[4] } }
+    assertEquals("true", startMarks["org.eclipse.osgi"])
+    assertEquals("true", startMarks["org.eclipse.equinox.simpleconfigurator"])
+    // The application launcher needs org.eclipse.core.runtime started; any other lazy bundle starts on first use.
+    assertEquals("true", startMarks["org.eclipse.core.runtime"])
+    assertEquals("false", startMarks["org.eclipse.debug.core"])
+  }
+
+  @Test
+  fun `equinox launch configuration of an older layout is rewritten`() {
+    val runtime = runtime()
+    runtime.installFromArchive(writeFakeRuntimeArchive(tmp.root.toPath().resolve("r.zip"), "1.2.3"))
+    val outputRoot = tmp.newFolder("out").toPath()
+    val first = assertNotNull(resolveInstalledEquinoxAppRuntime(outputRoot, JDT_BUILD_APPLICATION_ID, "b", pdeRuntime = runtime))
+    val stampFile = first.configurationDir.resolveSibling(EQUINOX_RUNTIME_STAMP_FILE)
+    Files.writeString(stampFile, Files.readString(stampFile).lineSequence().filterNot { it.startsWith("layout=") }.joinToString("\n"))
+    val marker = Files.writeString(first.configurationDir.resolve("marker"), "stale")
+
+    resolveInstalledEquinoxAppRuntime(outputRoot, JDT_BUILD_APPLICATION_ID, "b", pdeRuntime = runtime)
+
+    assertFalse(Files.exists(marker))
+  }
+
+  @Test
   fun `each application gets its own configuration area`() {
     val runtime = runtime()
     runtime.installFromArchive(writeFakeRuntimeArchive(tmp.root.toPath().resolve("r.zip"), "1.2.3"))
@@ -303,7 +339,7 @@ class PdeRuntimeTest {
 
   companion object {
     /** A runtime archive with just enough in it to pass validation: properties, launcher, framework. */
-    fun writeFakeRuntimeArchive(archive: Path, version: String): Path {
+    fun writeFakeRuntimeArchive(archive: Path, version: String, lazyBundles: List<Pair<String, String>> = emptyList()): Path {
       ZipOutputStream(Files.newOutputStream(archive)).use { zip ->
         zip.putNextEntry(ZipEntry(PdeRuntime.PROPERTIES_FILE))
         zip.write("version=$version\n".toByteArray())
@@ -319,15 +355,21 @@ class PdeRuntimeTest {
           zip.write(bundleJar(bsn, bundleVersion))
           zip.closeEntry()
         }
+        lazyBundles.forEach { (bsn, bundleVersion) ->
+          zip.putNextEntry(ZipEntry("plugins/${bsn}_$bundleVersion.jar"))
+          zip.write(bundleJar(bsn, bundleVersion, lazy = true))
+          zip.closeEntry()
+        }
       }
       return archive
     }
 
-    private fun bundleJar(bsn: String, version: String): ByteArray {
+    private fun bundleJar(bsn: String, version: String, lazy: Boolean = false): ByteArray {
       val manifest = Manifest().apply {
         mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
         mainAttributes.putValue("Bundle-SymbolicName", bsn)
         mainAttributes.putValue("Bundle-Version", version)
+        if (lazy) mainAttributes.putValue("Bundle-ActivationPolicy", "lazy")
       }
       val bytes = ByteArrayOutputStream()
       JarOutputStream(bytes, manifest).use { }

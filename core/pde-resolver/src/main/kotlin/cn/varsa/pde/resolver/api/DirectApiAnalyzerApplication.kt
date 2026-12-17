@@ -4,8 +4,6 @@ import org.eclipse.core.resources.ResourcesPlugin
 import org.eclipse.core.runtime.NullProgressMonitor
 import org.eclipse.equinox.app.IApplication
 import org.eclipse.equinox.app.IApplicationContext
-import org.osgi.framework.Bundle
-import org.osgi.framework.FrameworkUtil
 import java.nio.file.Path
 
 class DirectApiAnalyzerApplication : IApplication {
@@ -33,7 +31,6 @@ class DirectApiAnalyzerApplication : IApplication {
       if (usesWorkspace) {
         ResourcesPlugin.getWorkspace().save(true, NullProgressMonitor())
       }
-      stopDebugBundlesBeforeRegistryShutdown()
     }
   }
 
@@ -60,20 +57,6 @@ class DirectApiAnalyzerApplication : IApplication {
     private fun applicationArgs(context: IApplicationContext): Array<String> {
       val arguments = context.arguments[IApplicationContext.APPLICATION_ARGS]
       return arguments as? Array<String> ?: emptyArray()
-    }
-
-    private fun stopDebugBundlesBeforeRegistryShutdown() {
-      val context = FrameworkUtil.getBundle(DirectApiAnalyzerApplication::class.java)?.bundleContext ?: return
-      listOf(
-        "org.eclipse.jdt.debug",
-        "org.eclipse.jdt.launching",
-        "org.eclipse.debug.core"
-      ).forEach { symbolicName ->
-        val bundle = context.bundles.firstOrNull { it.symbolicName == symbolicName } ?: return@forEach
-        if (bundle.state == Bundle.ACTIVE || bundle.state == Bundle.STARTING) {
-          bundle.stop(Bundle.STOP_TRANSIENT)
-        }
-      }
     }
   }
 }
