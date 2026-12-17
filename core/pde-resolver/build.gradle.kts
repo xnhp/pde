@@ -14,11 +14,11 @@ repositories {
 // DirectApiAnalyzerHarness compiles against org.eclipse.pde.api.tools' internal (non-exported)
 // packages, so an independently-versioned Maven coordinate here can silently drift from whatever
 // version the runtime actually loads (see EX-106 follow-up: the NoSuchMethodError this caused).
-// Source the compile-time jar from the same pinned bundle set :api-analyzer's runtime uses (see
+// Source the compile-time jar from the same pinned bundle set the shared :pde-runtime uses (see
 // pinnedRuntimeBundleJar() in buildSrc), so a runtime-bundles.lock bump can't leave this on a
 // different version.
 val eclipseSdkDir = providers.gradleProperty("eclipseSdk").map { file(it) }
-val apiAnalyzerLockFile = rootProject.layout.projectDirectory.file("tools/api-analyzer/runtime-bundles.lock")
+val apiAnalyzerLockFile = rootProject.layout.projectDirectory.file("tools/pde-runtime/runtime-bundles.lock")
 val apiToolsJar = pinnedRuntimeBundleJar(
   lockFile = provider { apiAnalyzerLockFile },
   cacheDir = pinnedRuntimeBundleCacheDir(),
@@ -38,7 +38,7 @@ dependencies {
   implementation("org.eclipse.pde:org.eclipse.pde.core:3.20.0")
   implementation("org.eclipse.jdt:org.eclipse.jdt.launching:3.23.100")
   // Not linked into any jar we ship: at runtime this bundle is supplied by the OSGi
-  // Require-Bundle wiring (see tools/api-analyzer/build.gradle.kts), never a flat classpath jar.
+  // Require-Bundle wiring (see tools/pde-runtime/build.gradle.kts), never a flat classpath jar.
   compileOnly(files(apiToolsJar))
 
   testImplementation(libs.junit)

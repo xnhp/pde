@@ -5,6 +5,13 @@ import eclipsep2.registerPinnedRuntimeMaterialize
 import eclipsep2.registerRegeneratePinnedRuntimeBundles
 import eclipsep2.pinnedRuntimeBundleCacheDir
 import eclipsep2.skipEclipseRuntimes
+import java.security.MessageDigest
+
+// The shared Equinox runtime of the optional commands: `pde api-baseline check`, `pde format`,
+// `pde jdt-workspace init|build` (and `pde lsp init|run`, which run `jdt-workspace init`).
+// It is a release asset of its own (pde-runtime-<version>.zip), not part of :pde-cli:distZip;
+// users install it with `pde runtimes install`. One app bundle carries all three Eclipse
+// applications (plugin.xml); the formatter loads JDT's jars from the same plugins/ directory.
 
 plugins {
   base
@@ -26,11 +33,13 @@ dependencies {
   appLibs("com.fasterxml.jackson.core:jackson-databind:2.17.1")
   appLibs("com.fasterxml.jackson.datatype:jackson-datatype-jdk8:2.17.1")
   appLibs("com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.17.1")
+  // Pulls in kotlin-reflect, which KotlinModule needs to read the JSON input/output contracts.
   appLibs("com.fasterxml.jackson.module:jackson-module-kotlin:2.17.1")
 }
 
 val appBsn = "cn.varsa.pde"
 val appVersion = "1.0.0"
+val runtimeVersion = project.version.toString()
 
 val eclipseSdkDir = providers.gradleProperty("eclipseSdk").map { file(it) }
 val launcherJar = equinoxLauncherJar(eclipseSdkDir)
@@ -40,7 +49,7 @@ val launcherJar = equinoxLauncherJar(eclipseSdkDir)
 val appBundleDir = layout.buildDirectory.dir("appBundle")
 
 val appBundleJar by tasks.registering(Jar::class) {
-  description = "Package the API analyzer as an OSGi bundle"
+  description = "Package pde's Eclipse applications (API analyzer, workspace setup, JDT build) as one OSGi bundle"
   group = "build"
   archiveFileName = "$appBsn-$appVersion.jar"
   destinationDirectory = appBundleDir.map { it.dir("plugins") }
@@ -50,11 +59,12 @@ val appBundleJar by tasks.registering(Jar::class) {
       "Bundle-ManifestVersion" to "2",
       "Bundle-SymbolicName" to "$appBsn;singleton:=true",
       "Bundle-Version" to appVersion,
-      "Bundle-Name" to "pde API Analyzer",
+      "Bundle-Name" to "pde runtime applications",
       "Bundle-RequiredExecutionEnvironment" to "JavaSE-21",
       "Bundle-ClassPath" to (
         listOf(".") + appLibs.files.sortedBy { it.name }.map { "lib/${it.name}" }
         ).joinToString(","),
+      // The union of what the three applications need; the API analyzer's list covers the other two.
       "Require-Bundle" to listOf(
         "org.eclipse.equinox.app", "org.eclipse.core.runtime", "org.eclipse.core.resources",
         "org.eclipse.core.filesystem", "org.eclipse.core.filebuffers", "org.eclipse.core.variables",
@@ -75,11 +85,14 @@ val publishAppP2Repo = registerPublishAppP2Repo(
 )
 publishAppP2Repo { dependsOn(appBundleJar) }
 
+// The formatter needs org.eclipse.jdt.core and org.eclipse.text (Document, TextEdit), both already
+// in this set. It used to also install org.eclipse.jface.text, which drags in JFace and SWT; the
+// formatter uses none of their classes, so they are left out.
 val installIUs = provider {
   listOf(
     appBsn, "org.eclipse.equinox.launcher", "org.eclipse.equinox.simpleconfigurator",
     "org.eclipse.osgi.compatibility.state", "org.apache.felix.scr", "org.eclipse.pde.api.tools",
-    "org.eclipse.pde.core", "org.eclipse.jdt.core", "org.eclipse.jdt.launching",
+    "org.eclipse.pde.core", "org.eclipse.jdt.core", "org.eclipse.jdt.launching", "org.eclipse.text",
     // slf4j.api alone leaves the binding up to p2, which will just as happily resolve
     // slf4j.nop -- and that silently discards every log record the analyzer emits. Name the
     // binding we want so the resolution is deterministic across machines.
@@ -91,7 +104,7 @@ val sdkP2Repo = rootProject.layout.buildDirectory.dir("sdk-p2repo")
 val runtimeDir = layout.buildDirectory.dir("runtime")
 
 // Real p2.director resolution -- manual/CI-only (see registerRegeneratePinnedRuntimeBundles). Feeds
-// regeneratePinnedRuntimeBundles below; NOT part of assemble/installDist (materializeRuntime is).
+// regeneratePinnedRuntimeBundles below; NOT part of assemble (materializeRuntime is).
 val p2ResolvedRuntimeDir = layout.buildDirectory.dir("p2-resolved-runtime")
 val resolveRuntimeViaP2Director = registerMaterializeRuntime(
   taskName = "resolveRuntimeViaP2Director",
@@ -135,19 +148,74 @@ val materializeRuntime = registerPinnedRuntimeMaterialize(
 )
 materializeRuntime { dependsOn(appBundleJar) }
 
-val apiAnalyzerRuntimeZip by tasks.registering(Zip::class) {
-  description = "Assemble the API analyzer runtime zip"
+// `pde runtimes install` reads the version from here and refuses an archive of another version:
+// the app bundle embeds pde-resolver, so CLI and runtime must come from the same build.
+val runtimePropertiesDir = layout.buildDirectory.dir("runtime-properties")
+val writeRuntimeProperties by tasks.registering {
+  description = "Write pde-runtime.properties (the CLI version the runtime belongs to)"
   group = "build"
+  val version = runtimeVersion
+  val bsn = appBsn
+  val outputDir = runtimePropertiesDir
+  inputs.property("version", version)
+  outputs.dir(outputDir)
+  doLast {
+    val file = outputDir.get().file("pde-runtime.properties").asFile
+    file.parentFile.mkdirs()
+    file.writeText(
+      "# The pde CLI version this runtime belongs to; installed with 'pde runtimes install'.\n" +
+        "version=$version\n" +
+        "applications=$bsn.api_analyzer,$bsn.workspace_setup,$bsn.jdt_build\n"
+    )
+  }
+}
+
+val runtimeZip by tasks.registering(Zip::class) {
+  description = "Assemble the shared pde runtime archive (release asset pde-runtime-<version>.zip)"
+  group = "distribution"
   dependsOn(materializeRuntime)
   from(runtimeDir)
-  archiveFileName = "api-baseline-runtime.zip"
-  destinationDirectory = layout.buildDirectory.dir("libs")
+  from(writeRuntimeProperties)
+  archiveFileName = "pde-runtime-$runtimeVersion.zip"
+  destinationDirectory = layout.buildDirectory.dir("distributions")
+  isPreserveFileTimestamps = false
+  isReproducibleFileOrder = true
+}
+
+val runtimeZipSha256 by tasks.registering {
+  description = "Write the sha256 of the runtime archive next to it (sha256sum format)"
+  group = "distribution"
+  dependsOn(runtimeZip)
+  val zipFile = layout.buildDirectory.file("distributions/pde-runtime-$runtimeVersion.zip")
+  val shaFile = layout.buildDirectory.file("distributions/pde-runtime-$runtimeVersion.zip.sha256")
+  inputs.file(zipFile)
+  outputs.file(shaFile)
+  doLast {
+    val archive = zipFile.get().asFile
+    val digest = MessageDigest.getInstance("SHA-256")
+    archive.inputStream().use { input ->
+      val buffer = ByteArray(1 shl 16)
+      while (true) {
+        val read = input.read(buffer)
+        if (read < 0) break
+        digest.update(buffer, 0, read)
+      }
+    }
+    val hex = digest.digest().joinToString("") { "%02x".format(it) }
+    shaFile.get().asFile.writeText("$hex  ${archive.name}\n")
+  }
+}
+
+tasks.register("runtimeDist") {
+  description = "Build the runtime archive and its sha256 (for 'pde runtimes install --from' and the release)"
+  group = "distribution"
+  dependsOn(runtimeZip, runtimeZipSha256)
 }
 
 // -PskipEclipseRuntimes=true keeps `assemble`/`build` off the Eclipse-SDK path so a
 // checkout without a local SDK can still compile and test; see skipEclipseRuntimes().
 if (!skipEclipseRuntimes()) {
   tasks.named("assemble") {
-    dependsOn(apiAnalyzerRuntimeZip)
+    dependsOn("runtimeDist")
   }
 }

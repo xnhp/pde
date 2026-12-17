@@ -2,6 +2,8 @@ package pde.format
 
 import cn.varsa.pde.resolver.cli.maturityTag
 import cn.varsa.pde.resolver.cli.config.LaunchConfigLoader
+import cn.varsa.pde.resolver.cli.PdeRuntime
+import cn.varsa.pde.resolver.cli.PdeRuntimeMissingException
 import cn.varsa.pde.resolver.runtime.EclipseRuntimeBootstrap
 import java.nio.file.Files
 import java.nio.file.Path
@@ -132,6 +134,9 @@ class CliParser(
         if (configPath != null && (resolvedConfig == null || !Files.exists(resolvedConfig))) {
             error("Config file not found: ${resolvedConfig?.toAbsolutePath() ?: configPath.toAbsolutePath()}")
         }
+        // Before anything else that could fail: without --eclipse-home the formatter needs the pde runtime.
+        val resolvedEclipseHome = eclipseHome
+            ?: resolveBootstrapRuntimeHome(resolvedConfig)
         val formatterConfigPath = resolveFormatterConfigPath(resolvedConfig)
         val resolvedProfile = profile
             ?: formatterConfigPath
@@ -140,9 +145,6 @@ class CliParser(
         if (formatterConfigPath != null && !Files.exists(formatterConfigPath)) {
             error("Formatter config not found: ${formatterConfigPath.toAbsolutePath()}")
         }
-        val resolvedEclipseHome = eclipseHome
-            ?: resolveBootstrapRuntimeHome(resolvedConfig)
-
         if (inputFile == null && repoDir == null && stdinPaths.isEmpty()) {
             if (System.console() == null && positional.isEmpty()) {
                 return ParseResult(defaultOptions(), showHelp = false)
@@ -281,7 +283,9 @@ Options:
 
 Config:
   If --profile is omitted, a bundled KNIME formatter profile is used.
-  If --eclipse-home is omitted, runtime bootstrap uses target.eclipseRuntimeCache and target.p2Repositories from config when available.
+  If --eclipse-home is omitted, the formatter uses the shared pde runtime; install it once with
+  'pde runtimes install'. An archive set with -Dpde.eclipse.runtime.zip (or PDE_ECLIPSE_RUNTIME_ZIP)
+  takes precedence, cached per target.eclipseRuntimeCache and target.p2Repositories from config.
 """.trimIndent()
         }
     }
@@ -338,12 +342,21 @@ private fun resolveBootstrapRuntimeHome(configPath: Path?): Path {
             if (path.isAbsolute) path else (baseDir.resolve(path).normalize())
         }
     val repos = target?.p2Repositories ?: emptyList()
-    return runCatching {
-        EclipseRuntimeBootstrap.resolve(cacheOverride, repos)
-    }.getOrElse {
-        FormatterRuntimeBootstrap.resolve()
+    // An Eclipse runtime archive configured explicitly (pde.eclipse.runtime.zip / PDE_ECLIPSE_RUNTIME_ZIP)
+    // takes precedence; otherwise the formatter runs on the shared pde runtime, which it never downloads.
+    if (explicitEclipseRuntimeZipConfigured()) {
+        return EclipseRuntimeBootstrap.resolve(cacheOverride, repos)
     }
+    return requirePdeRuntimeHome()
 }
+
+private fun explicitEclipseRuntimeZipConfigured(): Boolean =
+    !System.getProperty("pde.eclipse.runtime.zip").isNullOrBlank() ||
+        !System.getenv("PDE_ECLIPSE_RUNTIME_ZIP").isNullOrBlank()
+
+/** The installed shared pde runtime; its plugins/ holds JDT. Throws [PdeRuntimeMissingException] when absent. */
+internal fun requirePdeRuntimeHome(runtime: PdeRuntime = PdeRuntime.current()): Path =
+    runtime.installed()?.dir ?: throw PdeRuntimeMissingException(PdeRuntime.missingMessage("pde format", runtime))
 
 private fun readStdinLines(): List<String> {
     if (System.console() != null) {

@@ -75,7 +75,7 @@ jobs:
           GITHUB_ACTOR: ${{ github.actor }}
         run: >-
           ./gradlew check :pde-cli:distZip :intellij:buildPlugin
-          :pde-cli:verifyTargetInstallerLauncherInDist :pde-cli:verifyApiAnalyzerRuntimeInDist
+          :pde-cli:verifyTargetInstallerLauncherInDist
           -PpluginVersion=${{ steps.release_info.outputs.version }}
           -PeclipseSdk=${{ steps.eclipse.outputs.sdk-path }}
 

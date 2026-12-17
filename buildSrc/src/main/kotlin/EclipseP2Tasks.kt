@@ -48,7 +48,7 @@ fun Project.equinoxLauncherJar(sdkDir: Provider<File>): Provider<File> = provide
 /**
  * Publishes a directory of OSGi bundle(s) as a local p2 repository via
  * FeaturesAndBundlesPublisher, so `p2.director` can resolve them without a live
- * network repository. Shared shape for both :api-analyzer and :target-installer's
+ * network repository. Shared shape for both :pde-runtime and :target-installer's
  * "publish the app bundle" step -- kept as Exec since there is no native Gradle p2
  * task type, but with real inputs/outputs so it participates in up-to-date checks
  * and the build cache like any other task.
@@ -90,10 +90,9 @@ fun Project.registerPublishAppP2Repo(
  * inputs/outputs so unrelated changes don't force a re-resolve.
  *
  * This is the slow, real resolution -- not wired into `assemble`/`installDist` by default (see
- * [registerPinnedRuntimeMaterialize], the fast path that replaces it there). Each of the four
- * tools (`api-analyzer`, `target-installer`, `workspace-setup`, `jdt-build`) embeds the whole
- * `pde-resolver` module in its OSGi app bundle jar, so any `pde-resolver` change invalidates all
- * four `p2.director` resolutions at once -- and `p2.director` is an unconstrained-heap JVM doing
+ * [registerPinnedRuntimeMaterialize], the fast path that replaces it there). Both runtimes
+ * (`pde-runtime`, `target-installer`) embed the whole `pde-resolver` module in their OSGi app
+ * bundle jar, so any `pde-resolver` change invalidates both `p2.director` resolutions at once -- and `p2.director` is an unconstrained-heap JVM doing
  * real OSGi dependency-graph solving (~20-30s solo; measured one run go from 24s solo to 2m30s
  * under 3-way concurrency), so running it on every build made `pde-resolver` iteration painfully
  * slow. `p2.director`'s only real job is resolving a fixed IU set into its transitive jar closure
@@ -197,7 +196,7 @@ fun Project.pinnedRuntimeBundleJar(
     "Unable to locate a compile-time jar for '$namePrefix'.\n" +
       "Checked the pinned runtime bundle cache (${cacheDir.get().asFile}, keyed by $lock) " +
       "and the Eclipse SDK at ${sdkDir.orNull}.\n" +
-      "Run './gradlew :api-analyzer:regeneratePinnedRuntimeBundles' to warm the pinned cache, " +
+      "Run './gradlew :pde-runtime:regeneratePinnedRuntimeBundles' to warm the pinned cache, " +
       "or point -PeclipseSdk at a valid Eclipse install."
   )
 })
@@ -267,8 +266,8 @@ fun Project.registerPinnedRuntimeMaterialize(
  * Manual/CI-only: NOT wired into `assemble`/`build`/`installDist`. Needs the local Eclipse SDK
  * (`eclipseSdk` in `gradle.properties`) and, currently, the `p2Repositories` remote fallback
  * (still load-bearing for the `osgi.ee JavaSE-21` capability gap documented there). Commit the
- * resulting `tools/<tool>/runtime-bundles.lock` change. Run this (once per tool: `api-analyzer`,
- * `target-installer`, `workspace-setup`, `jdt-build`) when:
+ * resulting `tools/<tool>/runtime-bundles.lock` change. Run this (once per runtime: `pde-runtime`,
+ * `target-installer`) when:
  * - the local Eclipse SDK install is upgraded to a new version;
  * - a tool's `installIUs` list changes (a bundle dependency is added/removed); or
  * - [registerPinnedRuntimeMaterialize] fails with "missing from the shared cache" (a fresh

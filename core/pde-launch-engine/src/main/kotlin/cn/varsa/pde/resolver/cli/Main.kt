@@ -120,7 +120,6 @@ internal const val DEFAULT_WORKSPACE_OUTPUT_ROOT = ".jdtls/workspace"
 private const val TARGET_INSTALLER_LAUNCHER_JAR = "target-installer-launcher.jar"
 /** Installer-side switch (see target-installer Arguments.java) that turns on live per-artifact progress output. */
 internal const val TARGET_INSTALLER_INTERACTIVE_FLAG = "-interactive"
-private const val API_BASELINE_RUNTIME_ARCHIVE = "api-baseline-runtime.zip"
 private const val TARGET_INSTALLER_OVERRIDE_PROPERTY = "pde.targetInstaller"
 private val jsonMapper = ObjectMapper().registerModule(KotlinModule.Builder().build())
 private val logger: Logger = Logger.getLogger("pde-launch-engine")
@@ -2134,10 +2133,9 @@ data class EquinoxAppRuntime(
 )
 
 internal const val DIRECT_API_ANALYZER_APPLICATION_ID = "cn.varsa.pde.api_analyzer"
-internal const val WORKSPACE_SETUP_APPLICATION_ID = "cn.varsa.pde.workspace_setup.workspace_setup"
-internal const val JDT_BUILD_APPLICATION_ID = "cn.varsa.pde.jdt_build.jdt_build"
-private const val WORKSPACE_SETUP_RUNTIME_ARCHIVE = "workspace-setup-runtime.zip"
-private const val JDT_BUILD_RUNTIME_ARCHIVE = "jdt-build-runtime.zip"
+// All three applications live in the one app bundle (cn.varsa.pde) of the shared pde runtime.
+internal const val WORKSPACE_SETUP_APPLICATION_ID = "cn.varsa.pde.workspace_setup"
+internal const val JDT_BUILD_APPLICATION_ID = "cn.varsa.pde.jdt_build"
 
 internal data class BatchApiAnalyzerLaunchPlan(
   val inputPath: Path,
@@ -2275,99 +2273,67 @@ private fun runEquinoxApp(
   return exitCode
 }
 
-private fun findPackagedRuntimeArchive(archiveName: String, outputRoot: Path): Path? {
-  val codeSource = EquinoxAppInvocation::class.java.protectionDomain.codeSource?.location?.toURI()?.let(Paths::get)
-  val roots = buildList {
-    if (codeSource != null) {
-      add(if (Files.isRegularFile(codeSource)) codeSource.parent else codeSource)
-      codeSource.parent?.let { add(it.resolve("lib")) }
-    }
-    add(outputRoot)
-  }
-  return roots
-    .map { it.resolve(archiveName) }
-    .firstOrNull(Files::isRegularFile)
-}
-
-private fun resolvePackagedEquinoxAppRuntime(
+/**
+ * Prepares a launch of [applicationId] in the shared pde runtime that `pde runtimes install` put into the user cache
+ * (see [PdeRuntime]), or logs the missing-runtime error naming [command] and returns null.
+ *
+ * The runtime's `plugins/` directory is shared and never written to. Each application gets its own configuration and
+ * `-data` area under `<outputRoot>/runtime/<application>/`, whose `bundles.info` points into the shared `plugins/`.
+ * A stamp file records which runtime the configuration was written for; while it matches, the configuration area
+ * (bundle caches, resolver state) is reused. [cleanRuntime] or a different runtime rewrites it.
+ */
+internal fun resolveInstalledEquinoxAppRuntime(
   outputRoot: Path,
-  runtimeArchiveName: String,
   applicationId: String,
-  cleanRuntime: Boolean = false
+  command: String,
+  cleanRuntime: Boolean = false,
+  pdeRuntime: PdeRuntime = PdeRuntime.current()
 ): EquinoxAppRuntime? {
-  val archive = findPackagedRuntimeArchive(runtimeArchiveName, outputRoot)
-  if (archive == null) {
-    logger.severe("Missing $runtimeArchiveName next to the pde CLI libraries.")
+  val installed = pdeRuntime.installed()
+  if (installed == null) {
+    logger.severe(PdeRuntime.missingMessage(command, pdeRuntime))
     return null
   }
-  val runtimeRoot = outputRoot.resolve("runtime-$runtimeArchiveName")
-  val extracted = ensureExtractedEquinoxAppRuntime(archive, runtimeRoot, force = cleanRuntime)
-  val plugins = runtimeRoot.resolve("plugins")
-  if (!Files.isDirectory(plugins)) {
-    logger.severe("Runtime archive does not contain a plugins/ directory: ${archive.toAbsolutePath().normalize()}")
-    return null
+  removeLegacyRuntimeExtractions(outputRoot)
+  val appRoot = outputRoot.resolve("runtime").resolve(applicationId)
+  val configurationDir = appRoot.resolve("configuration")
+  val stampFile = appRoot.resolve(EQUINOX_RUNTIME_STAMP_FILE)
+  val stamp = "runtime=${installed.dir.toAbsolutePath().normalize()}\nversion=${installed.version}\n"
+  val upToDate = !cleanRuntime && Files.isRegularFile(configurationDir.resolve("config.ini")) &&
+    runCatching { Files.readString(stampFile, StandardCharsets.UTF_8) }.getOrNull() == stamp
+  if (!upToDate) {
+    recreateDirectory(configurationDir)
+    ensureEquinoxAppRuntimeConfiguration(installed.dir, configurationDir, applicationId)
+    Files.writeString(stampFile, stamp, StandardCharsets.UTF_8)
+    logger.fine("Wrote Equinox configuration for $applicationId to ${configurationDir.toAbsolutePath().normalize()}")
   }
-  val configurationDir = if (extracted || !Files.isRegularFile(runtimeRoot.resolve("configuration").resolve("config.ini"))) {
-    ensureEquinoxAppRuntimeConfiguration(runtimeRoot, applicationId)
-  } else {
-    runtimeRoot.resolve("configuration")
-  }
-  val launcher = findRuntimeBundle(plugins, "org.eclipse.equinox.launcher")
+  val launcher = findRuntimeBundle(installed.plugins, "org.eclipse.equinox.launcher")
   if (launcher == null) {
-    logger.severe("Runtime archive does not contain org.eclipse.equinox.launcher: ${archive.toAbsolutePath().normalize()}")
+    logger.severe("The pde runtime at ${installed.dir} has no org.eclipse.equinox.launcher; reinstall it with 'pde runtimes install --force'.")
     return null
   }
-  val workspace = runtimeRoot.resolve("workspace")
+  val workspace = appRoot.resolve("workspace")
   Files.createDirectories(workspace)
   return EquinoxAppRuntime(launcherExecutable = launcher, configurationDir = configurationDir, dataDir = workspace)
 }
 
+/** Drops the per-workspace runtime extractions of pde versions that shipped the runtimes in the distribution. */
+private fun removeLegacyRuntimeExtractions(outputRoot: Path) {
+  if (!Files.isDirectory(outputRoot)) return
+  Files.list(outputRoot).use { stream ->
+    stream.filter { Files.isDirectory(it) && it.fileName.toString().matches(Regex("runtime-[a-z-]+-runtime\\.zip")) }.toList()
+  }.forEach { legacy ->
+    runCatching { recreateDirectory(legacy); Files.delete(legacy) }
+      .onSuccess { logger.info("Removed outdated runtime extraction ${legacy.toAbsolutePath().normalize()}") }
+  }
+}
+
 private fun resolvePackagedApiAnalyzerRuntime(outputRoot: Path): ApiAnalyzerRuntime? =
-  resolvePackagedEquinoxAppRuntime(outputRoot, API_BASELINE_RUNTIME_ARCHIVE, DIRECT_API_ANALYZER_APPLICATION_ID)?.let {
+  resolveInstalledEquinoxAppRuntime(outputRoot, DIRECT_API_ANALYZER_APPLICATION_ID, "pde api-baseline check")?.let {
     ApiAnalyzerRuntime(it.launcherExecutable, it.configurationDir, it.dataDir)
   }
 
 internal const val EQUINOX_RUNTIME_STAMP_FILE = ".runtime-stamp"
-
-/**
- * Extracts [archive] into [runtimeRoot] unless a previous extraction of the same archive is already there.
- *
- * A stamp file ([EQUINOX_RUNTIME_STAMP_FILE]) records the archive's path, size, mtime and the CLI version that
- * extracted it. When the stamp matches, nothing is touched — in particular `configuration/` survives, so the OSGi
- * configuration area (bundle caches, resolver state) is reused across invocations. A mismatch, a missing stamp
- * or [force] wipes [runtimeRoot] and extracts again.
- *
- * @return true when the archive was extracted, false when the existing extraction was reused.
- */
-internal fun ensureExtractedEquinoxAppRuntime(archive: Path, runtimeRoot: Path, force: Boolean = false): Boolean {
-  val stamp = equinoxRuntimeStamp(archive)
-  val stampFile = runtimeRoot.resolve(EQUINOX_RUNTIME_STAMP_FILE)
-  if (!force && Files.isRegularFile(stampFile) && Files.isDirectory(runtimeRoot.resolve("plugins")) &&
-    runCatching { Files.readString(stampFile, StandardCharsets.UTF_8) }.getOrNull() == stamp
-  ) {
-    logger.fine("Reusing extracted runtime at ${runtimeRoot.toAbsolutePath().normalize()}")
-    return false
-  }
-  val started = System.nanoTime()
-  recreateDirectory(runtimeRoot)
-  extractZipArchive(archive, runtimeRoot)
-  Files.writeString(stampFile, stamp, StandardCharsets.UTF_8)
-  logger.info(
-    "Extracted ${archive.fileName} to ${runtimeRoot.toAbsolutePath().normalize()} in " +
-      "${(System.nanoTime() - started) / 1_000_000} ms" + if (force) " (--clean-runtime)" else ""
-  )
-  return true
-}
-
-private fun equinoxRuntimeStamp(archive: Path): String {
-  val cliVersion = EquinoxAppInvocation::class.java.`package`?.implementationVersion ?: "unversioned"
-  return listOf(
-    "archive=${archive.toAbsolutePath().normalize()}",
-    "size=${Files.size(archive)}",
-    "mtime=${Files.getLastModifiedTime(archive).toMillis()}",
-    "cli=$cliVersion"
-  ).joinToString("\n") + "\n"
-}
 
 private fun recreateDirectory(path: Path) {
   if (Files.exists(path)) {
@@ -2378,28 +2344,7 @@ private fun recreateDirectory(path: Path) {
   Files.createDirectories(path)
 }
 
-private fun extractZipArchive(zip: Path, destination: Path) {
-  ZipFile(zip.toFile()).use { archive ->
-    archive.entries().asSequence().forEach { entry ->
-      val output = destination.resolve(entry.name).normalize()
-      require(output.startsWith(destination)) { "Runtime archive entry escapes destination: ${entry.name}" }
-      if (entry.isDirectory) {
-        Files.createDirectories(output)
-      } else {
-        output.parent?.let(Files::createDirectories)
-        archive.getInputStream(entry).use { input ->
-          Files.newOutputStream(output).use { outputStream -> input.copyTo(outputStream) }
-        }
-      }
-    }
-  }
-}
-
-private fun ensureApiAnalyzerRuntimeConfiguration(runtimeRoot: Path): Path =
-  ensureEquinoxAppRuntimeConfiguration(runtimeRoot, DIRECT_API_ANALYZER_APPLICATION_ID)
-
-private fun ensureEquinoxAppRuntimeConfiguration(runtimeRoot: Path, applicationId: String): Path {
-  val configDir = runtimeRoot.resolve("configuration")
+private fun ensureEquinoxAppRuntimeConfiguration(runtimeRoot: Path, configDir: Path, applicationId: String): Path {
   Files.createDirectories(configDir)
   val bundlesInfo = configDir.resolve("org.eclipse.equinox.simpleconfigurator").resolve("bundles.info")
   Files.createDirectories(bundlesInfo.parent)
@@ -2434,9 +2379,6 @@ private fun writeEquinoxAppConfigIni(configIni: Path, runtimeRoot: Path, bundles
     StandardCharsets.UTF_8
   )
 }
-
-private fun writeApiAnalyzerBundlesInfo(bundlesInfo: Path, plugins: Path) =
-  writeEquinoxAppBundlesInfo(bundlesInfo, plugins)
 
 private fun writeEquinoxAppBundlesInfo(bundlesInfo: Path, plugins: Path) {
   val entries = Files.list(plugins).use { stream ->
@@ -4519,7 +4461,6 @@ internal fun apiBaselineCheckMain(
 
   val analyzerRuntime = analyzerRuntimeResolver(outputRoot)
   if (analyzerRuntime == null) {
-    logger.severe("Missing packaged API analyzer runtime.")
     return 2
   }
   val launcherExecutable = analyzerRuntime.launcherExecutable
@@ -4715,7 +4656,7 @@ internal fun reportApiAnalysisFailures(failureSummaryPath: Path, logFile: Path?)
 }
 
 private fun resolvePackagedWorkspaceSetupRuntime(outputRoot: Path): EquinoxAppRuntime? =
-  resolvePackagedEquinoxAppRuntime(outputRoot, WORKSPACE_SETUP_RUNTIME_ARCHIVE, WORKSPACE_SETUP_APPLICATION_ID)
+  resolveInstalledEquinoxAppRuntime(outputRoot, WORKSPACE_SETUP_APPLICATION_ID, "pde jdt-workspace init")
 
 fun workspaceSetupMain(
   args: Array<String>,
@@ -4836,7 +4777,7 @@ fun workspaceSetupMain(
 }
 
 private fun resolvePackagedJdtBuildRuntime(outputRoot: Path, cleanRuntime: Boolean): EquinoxAppRuntime? =
-  resolvePackagedEquinoxAppRuntime(outputRoot, JDT_BUILD_RUNTIME_ARCHIVE, JDT_BUILD_APPLICATION_ID, cleanRuntime)
+  resolveInstalledEquinoxAppRuntime(outputRoot, JDT_BUILD_APPLICATION_ID, "pde jdt-workspace build", cleanRuntime)
 
 fun jdtBuildMain(
   args: Array<String>,
@@ -4846,7 +4787,7 @@ fun jdtBuildMain(
   val parser = ArgParser("pde jdt-workspace build ${maturityTag("WIP")}")
   val dataDir by parser.option(ArgType.String, fullName = "data", description = "Workspace data directory (default: <output-root>/data, matching 'pde jdt-workspace init')")
   val fullRebuild by parser.option(ArgType.Boolean, fullName = "full", description = "Force full rebuild").default(false)
-  val cleanRuntime by parser.option(ArgType.Boolean, fullName = "clean-runtime", description = "Re-extract the packaged Equinox runtime instead of reusing the previous extraction").default(false)
+  val cleanRuntime by parser.option(ArgType.Boolean, fullName = "clean-runtime", description = "Rewrite the Equinox configuration of the pde runtime instead of reusing it").default(false)
   val outputRoot by parser.option(ArgType.String, fullName = "output-root", description = "Output directory (default: .jdtls/workspace)")
   parser.parse(args)
   configureLogging(Level.INFO, shouldUseColor())

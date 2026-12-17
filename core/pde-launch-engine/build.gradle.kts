@@ -20,3 +20,29 @@ dependencies {
 }
 
 // toolchain/version configured in the root build
+
+// The GitHub repository whose releases `pde runtimes install` downloads the runtime from
+// (releases/download/cli/v<version>/pde-runtime-<version>.zip). The Release workflow passes
+// -PpdeReleaseRepository=${{ github.repository }}; local builds default to knime-sandbox/pde.
+val pdeReleaseRepository = providers.gradleProperty("pdeReleaseRepository")
+  .map { it.trim() }
+  .filter { it.isNotEmpty() }
+  .orElse("knime-sandbox/pde")
+val releaseInfoDir = layout.buildDirectory.dir("generated/pde-release")
+
+val writePdeReleaseProperties by tasks.registering {
+  description = "Write pde-release.properties (the GitHub repository the runtime is downloaded from)"
+  val repository = pdeReleaseRepository
+  val outputDir = releaseInfoDir
+  inputs.property("repository", repository)
+  outputs.dir(outputDir)
+  doLast {
+    val file = outputDir.get().file("cn/varsa/pde/resolver/cli/pde-release.properties").asFile
+    file.parentFile.mkdirs()
+    file.writeText("# Written by the build; see pdeReleaseRepository in core/pde-launch-engine/build.gradle.kts.\nrepository=${repository.get()}\n")
+  }
+}
+
+sourceSets.main {
+  resources.srcDir(writePdeReleaseProperties)
+}

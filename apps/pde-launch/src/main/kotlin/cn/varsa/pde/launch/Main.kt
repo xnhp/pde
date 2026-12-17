@@ -13,7 +13,7 @@ import cn.varsa.pde.resolver.cli.launchMain
 import cn.varsa.pde.resolver.cli.prepareRunMain
 import cn.varsa.pde.resolver.cli.workspaceSetupMain
 import cn.varsa.pde.resolver.cli.jdtBuildMain
-import pde.format.main as formatMain
+import pde.format.run as formatRun
 import picocli.CommandLine
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import kotlin.system.exitProcess
@@ -195,7 +195,7 @@ private val jdtWorkspaceInitOptions = listOf(
 private val jdtWorkspaceBuildOptions = listOf(
   CliOption(listOf("--data"), "Workspace data directory (default: <output-root>/data, matching 'pde jdt-workspace init')", takesValue = true, valueLabel = "String"),
   CliOption(listOf("--full"), "Force full rebuild"),
-  CliOption(listOf("--clean-runtime"), "Re-extract the packaged Equinox runtime instead of reusing the previous extraction"),
+  CliOption(listOf("--clean-runtime"), "Rewrite the Equinox configuration of the pde runtime instead of reusing it"),
   CliOption(listOf("--output-root"), "Output directory (default: .jdtls/workspace)", takesValue = true, valueLabel = "String")
 )
 
@@ -307,13 +307,13 @@ internal val pdeCommand = CliCommandGroup(
       children = listOf(
         CliCommandLeaf(
           name = "init",
-          description = "Generate JDT LS project files (.project/.classpath) for this workspace",
-          handler = { args -> JdtlsInitCommand.main(args) }
+          description = "Generate JDT LS project files (.project/.classpath) for this workspace (needs the pde runtime, see 'pde runtimes')",
+          handler = requiresPdeRuntime("pde lsp init") { args -> JdtlsInitCommand.main(args) }
         ),
         CliCommandLeaf(
           name = "run",
-          description = "Generate metadata and launch JDT LS for this workspace",
-          handler = { args -> LspRunCommand.main(args) }
+          description = "Generate metadata and launch JDT LS for this workspace (needs the pde runtime, see 'pde runtimes')",
+          handler = requiresPdeRuntime("pde lsp run") { args -> LspRunCommand.main(args) }
         ),
         CliCommandLeaf(
           name = "ignore",
@@ -342,16 +342,16 @@ internal val pdeCommand = CliCommandGroup(
       children = listOf(
         CliCommandLeaf(
           name = "init",
-          description = "Create Eclipse IProject/IJavaProject from resolver output",
-          handler = { args -> workspaceSetupMain(args) },
+          description = "Create Eclipse IProject/IJavaProject from resolver output (needs the pde runtime, see 'pde runtimes')",
+          handler = requiresPdeRuntime("pde jdt-workspace init") { args -> workspaceSetupMain(args) },
           mixinStandardHelpOptions = true,
           options = jdtWorkspaceInitOptions,
           positionalArgs = compilePositionals
         ),
         CliCommandLeaf(
           name = "build",
-          description = "Run incremental JDT compilation in an Equinox workspace",
-          handler = { args -> jdtBuildMain(args) },
+          description = "Run incremental JDT compilation in an Equinox workspace (needs the pde runtime, see 'pde runtimes')",
+          handler = requiresPdeRuntime("pde jdt-workspace build") { args -> jdtBuildMain(args) },
           mixinStandardHelpOptions = true,
           options = jdtWorkspaceBuildOptions
         )
@@ -359,11 +359,9 @@ internal val pdeCommand = CliCommandGroup(
     ),
     CliCommandLeaf(
       name = "format",
-      description = "Format Java sources via Eclipse formatter",
-      handler = { args ->
-        formatMain(args)
-        0
-      }
+      // Checks for the pde runtime itself: --eclipse-home or an explicit runtime archive replace it.
+      description = "Format Java sources via Eclipse formatter (needs the pde runtime unless --eclipse-home is given, see 'pde runtimes')",
+      handler = { args -> formatRun(args) }
     ),
     CliCommandLeaf(
       name = "add-test",
@@ -510,6 +508,7 @@ internal val pdeCommand = CliCommandGroup(
         )
       )
     ),
+    RuntimesCommand.commandGroup,
     CliCommandLeaf(
       name = "test",
       description = "Run PDE test launch",
@@ -524,8 +523,8 @@ internal val pdeCommand = CliCommandGroup(
       children = listOf(
         CliCommandLeaf(
           name = "check",
-          description = "Run API compatibility analysis against the baseline target",
-          handler = forwardToLaunch("pde api-baseline check", "api-baseline", "check"),
+          description = "Run API compatibility analysis against the baseline target (needs the pde runtime, see 'pde runtimes')",
+          handler = requiresPdeRuntime("pde api-baseline check", forwardToLaunch("pde api-baseline check", "api-baseline", "check")),
           mixinStandardHelpOptions = true,
           options = apiBaselineCheckOptions,
           positionalArgs = apiBaselineCheckPositionals
