@@ -39,6 +39,13 @@ subprojects {
     extensions.configure<KotlinJvmProjectExtension>("kotlin") {
       jvmToolchain(21)
     }
+    // `pde --version` reads the CLI version from here.
+    val implementationVersion = project.version.toString()
+    tasks.named<Jar>("jar") {
+      manifest {
+        attributes("Implementation-Version" to implementationVersion)
+      }
+    }
   }
 }
 
