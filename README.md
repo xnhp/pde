@@ -140,6 +140,13 @@ This repository contains:
 - Run unit tests: `./gradlew check`
 - Run a single `pde-cli` test: `./gradlew :pde-cli:test --tests cn.varsa.pde.launch.JdtlsInitTest`
 
+## Missing prerequisites
+
+When a command can't run because another command has to run first (target installed, bundles compiled, jars
+fetched, JDT workspace initialised, pde.yaml generated), it fails with a non-zero exit code and its message
+names that command, e.g. `Run 'pde target install' first.` Build these messages with
+`cn.varsa.pde.resolver.cli.Prerequisites`.
+
 ## IntelliJ plugin
 
 - Run a sandbox IDE with the plugin: `./gradlew :intellij:runIde`
