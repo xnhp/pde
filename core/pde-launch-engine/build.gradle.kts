@@ -46,3 +46,10 @@ val writePdeReleaseProperties by tasks.registering {
 sourceSets.main {
   resources.srcDir(writePdeReleaseProperties)
 }
+
+// PdeRuntimeTest checks that the stamped repository is the one this build was given.
+tasks.test {
+  val repository = pdeReleaseRepository
+  inputs.property("pdeReleaseRepository", repository)
+  doFirst { systemProperty("pde.test.releaseRepository", repository.get()) }
+}

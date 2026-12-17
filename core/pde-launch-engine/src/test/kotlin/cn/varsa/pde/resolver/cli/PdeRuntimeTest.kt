@@ -146,12 +146,14 @@ class PdeRuntimeTest {
 
   @Test
   fun `default download source is the release repository stamped into the build`() {
-    // The test classpath carries the generated pde-release.properties; without -PpdeReleaseRepository
-    // it names the default repository.
-    assertEquals(PdeRuntime.DEFAULT_RELEASE_REPOSITORY, PdeRuntime.releaseRepository())
+    // The test classpath carries the generated pde-release.properties. The build passes the repository
+    // it stamped (-PpdeReleaseRepository, else the default), so the release workflow's check passes
+    // from any repository.
+    val stamped = System.getProperty("pde.test.releaseRepository")
+    assertEquals(stamped, PdeRuntime.releaseRepository())
     assertEquals("knime-sandbox/pde", PdeRuntime.DEFAULT_RELEASE_REPOSITORY)
     assertEquals(
-      "https://github.com/knime-sandbox/pde/releases/download/cli/v1.2.3/pde-runtime-1.2.3.zip",
+      "https://github.com/$stamped/releases/download/cli/v1.2.3/pde-runtime-1.2.3.zip",
       PdeRuntime(tmp.root.toPath(), "1.2.3").assetUrl
     )
     assertEquals("https://github.com/acme/pde-fork/releases/download", PdeRuntime.releaseBaseUrl("acme/pde-fork"))

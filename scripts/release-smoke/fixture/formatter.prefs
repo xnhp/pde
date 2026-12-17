@@ -1,5 +1,5 @@
-# Formatter profile for the smoke test. pde format's built-in default profile is passed explicitly
-# here on purpose: the test is about the runtime, not about which profile is bundled.
+# Formatter profile for the smoke test, passed with --profile on purpose: the test is about the
+# runtime, not about the profile pde format bundles as its default.
 org.eclipse.jdt.core.formatter.tabulation.char=space
 org.eclipse.jdt.core.formatter.tabulation.size=4
 org.eclipse.jdt.core.formatter.lineSplit=120

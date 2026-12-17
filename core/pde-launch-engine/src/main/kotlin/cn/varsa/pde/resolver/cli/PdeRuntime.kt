@@ -28,7 +28,7 @@ import java.util.zip.ZipFile
 class PdeRuntime(
   val root: Path,
   val cliVersion: String,
-  private val releaseBaseUrl: String = releaseBaseUrl(DEFAULT_RELEASE_REPOSITORY)
+  private val releaseBaseUrl: String = releaseBaseUrl(releaseRepository())
 ) {
   /** Where the runtime of this CLI version is (or would be) installed. */
   val installDir: Path get() = root.resolve(cliVersion)
