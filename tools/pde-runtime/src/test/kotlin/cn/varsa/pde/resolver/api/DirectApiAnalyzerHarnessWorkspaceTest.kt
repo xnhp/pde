@@ -1,6 +1,7 @@
 package cn.varsa.pde.resolver.api
 
 import cn.varsa.pde.resolver.workspace.WorkspaceProjectSpec
+import cn.varsa.pde.resolver.workspace.WorkspaceSetupApplication
 import cn.varsa.pde.resolver.workspace.WorkspaceSetupInput
 import cn.varsa.pde.resolver.workspace.WorkspaceSetupInputJson
 import cn.varsa.pde.resolver.workspace.WorkspaceSetupService
@@ -467,7 +468,7 @@ class DirectApiAnalyzerHarnessWorkspaceTest {
     val process = ProcessBuilder(
       javaExecutable().toString(),
       "-jar", runtime.launcher.toString(),
-      "-application", "cn.varsa.pde.workspace_setup.workspace_setup",
+      "-application", WorkspaceSetupApplication.APPLICATION_ID,
       "-data", dataDir.toString(),
       "-configuration", runtime.config.toString(),
       "-consoleLog",
