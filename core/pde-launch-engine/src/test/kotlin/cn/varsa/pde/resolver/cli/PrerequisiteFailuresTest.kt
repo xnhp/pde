@@ -47,6 +47,27 @@ class PrerequisiteFailuresTest {
   }
 
   @Test
+  fun `compile logs the failure hint of a workspace bundle that fails to compile`() {
+    val baseDir = tmp.newFolder("cfg").toPath()
+    val bundle = bundleWithSources()
+    bundle.resolve("src/Foo.java").writeText("public class Foo { void broken() { int x = ; } }")
+    createProfileWithFramework(baseDir)
+    val config = writeConfigFile(baseDir, bundle)
+    val hinted = mutableListOf<Path>()
+
+    val (exit, output) = capture {
+      compileMain(arrayOf("--config", config.toString())) { path ->
+        hinted.add(path)
+        "no fetched jars in lib. Run 'pde fetch-jars' first."
+      }
+    }
+
+    assertEquals(1, exit)
+    assertEquals(listOf(bundle.toAbsolutePath().normalize()), hinted.map { it.toAbsolutePath().normalize() })
+    assertTrue(output.contains("org.example.test: no fetched jars in lib. Run 'pde fetch-jars' first."), output)
+  }
+
+  @Test
   fun `prepare-run without an installed target fails and names pde target install`() {
     val config = withLaunch(configWithoutTarget(compiledBundle()))
     val (exit, output) = capture {

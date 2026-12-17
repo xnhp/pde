@@ -4893,7 +4893,11 @@ fun jdtBuildMain(
   return exitCode
 }
 
-fun compileMain(args: Array<String>): Int {
+/**
+ * `pde compile`. [failureHint] names a missing prerequisite of a workspace bundle that failed to compile
+ * (given the bundle directory), e.g. jars that `pde fetch-jars` has not fetched yet; null when there is none.
+ */
+fun compileMain(args: Array<String>, failureHint: (bundlePath: Path) -> String? = { null }): Int {
   val normalizedArgs = normalizeArgsWithImplicitConfig(args, compileOptionsRequiringValue)
   val parser = ArgParser("pde compile ${maturityTag("usable")}")
   val configFileOpt by parser.option(
@@ -5024,6 +5028,9 @@ fun compileMain(args: Array<String>): Int {
         } else {
           logger.info("${r.bsn}: FAIL (warnings only)")
         }
+        specsByBsn[r.bsn]?.takeIf { it.isWorkspace }
+          ?.let { failureHint(Paths.get(it.bundlePath)) }
+          ?.let { logger.severe("${r.bsn}: $it") }
       }
     }
     return if (results.all { it.success }) 0 else 1
