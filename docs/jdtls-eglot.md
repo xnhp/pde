@@ -9,6 +9,9 @@ it writes real `.project`/`.classpath` files in place at each bundle's own direc
 api-baseline check`/`pde jdt-workspace build`), rather than the older invisible-project
 layout under `.lsp/projects/` this doc previously described.
 
+That Equinox app runs on the shared pde runtime, which is not part of the CLI download: run
+`pde runtimes install` once per pde version before the first `pde lsp init` or `pde lsp run`.
+
 ## Generate workspace metadata
 
 1. Build the `pde` CLI if needed:

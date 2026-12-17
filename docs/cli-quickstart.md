@@ -154,3 +154,12 @@ starts the platform once per class. On Windows that startup can dominate: a 20-e
 
 JaCoCo coverage can be collected by adding a JaCoCo `-javaagent` entry to `vmArgs`.
 See [the coverage notes](coverage.md) for the report-generation command.
+
+## Optional commands: install the pde runtime once
+
+`pde api-baseline check`, `pde format`, `pde jdt-workspace init|build` and `pde lsp init|run` need an
+Eclipse runtime that the CLI download does not contain. Install it once per pde version with
+`pde runtimes install` (downloads `pde-runtime-<version>.zip` from the GitHub release and checks its
+sha256) or, offline, `pde runtimes install --from <pde-runtime-<version>.zip>`. `pde runtimes status`
+shows whether it is installed. Until then those commands fail and name `pde runtimes install`; the core
+commands above never need it.
