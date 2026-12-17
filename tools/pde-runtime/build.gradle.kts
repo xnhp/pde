@@ -4,6 +4,7 @@ import eclipsep2.registerMaterializeRuntime
 import eclipsep2.registerPinnedRuntimeMaterialize
 import eclipsep2.registerRegeneratePinnedRuntimeBundles
 import eclipsep2.pinnedRuntimeBundleCacheDir
+import eclipsep2.pinnedRuntimeBundleJar
 import eclipsep2.skipEclipseRuntimes
 import java.security.MessageDigest
 
@@ -12,9 +13,11 @@ import java.security.MessageDigest
 // It is a release asset of its own (pde-runtime-<version>.zip), not part of :pde-cli:distZip;
 // users install it with `pde runtimes install`. One app bundle carries all three Eclipse
 // applications (plugin.xml); the formatter loads JDT's jars from the same plugins/ directory.
+// The applications' code (src/main) lives here rather than in :pde-resolver, so the CLI's own
+// classpath carries none of the Eclipse platform libraries they compile against.
 
 plugins {
-  base
+  alias(libs.plugins.kotlin)
 }
 
 repositories {
@@ -23,7 +26,38 @@ repositories {
 
 val appLibs by configurations.creating
 
+// DirectApiAnalyzerHarness compiles against org.eclipse.pde.api.tools' internal (non-exported)
+// packages, so an independently-versioned Maven coordinate here can silently drift from whatever
+// version the runtime actually loads (see EX-106 follow-up: the NoSuchMethodError this caused).
+// Source the compile-time jar from the same pinned bundle set this runtime is materialized from
+// (see pinnedRuntimeBundleJar() in buildSrc), so a runtime-bundles.lock bump can't leave this on a
+// different version.
+val eclipseSdkDir = providers.gradleProperty("eclipseSdk").map { file(it) }
+val apiToolsJar = pinnedRuntimeBundleJar(
+  lockFile = provider { layout.projectDirectory.file("runtime-bundles.lock") },
+  cacheDir = pinnedRuntimeBundleCacheDir(),
+  sdkDir = eclipseSdkDir,
+  namePrefix = "org.eclipse.pde.api.tools_"
+)
+
 dependencies {
+  // Root disables default stdlib; add explicitly
+  implementation(kotlin("stdlib"))
+  implementation(project(":pde-resolver"))
+  implementation("com.fasterxml.jackson.module:jackson-module-kotlin:2.17.1")
+  // Compile (and unit-test) classpath only: in the runtime these bundles come from the OSGi
+  // Require-Bundle wiring of the app bundle below, never from a flat classpath jar.
+  implementation("org.eclipse.jdt:org.eclipse.jdt.core:3.45.0")
+  // Pulled in transitively by org.eclipse.pde.api.tools before; declared explicitly now that
+  // api.tools itself comes from the pinned jar below instead of Maven. Their own versions aren't
+  // the drift-prone part (DirectApiAnalyzerHarness only reaches into api.tools' internals).
+  implementation("org.eclipse.pde:org.eclipse.pde.core:3.20.0")
+  implementation("org.eclipse.jdt:org.eclipse.jdt.launching:3.23.100")
+  compileOnly(files(apiToolsJar))
+
+  testImplementation(libs.junit)
+  testImplementation(kotlin("test"))
+
   appLibs(project(":pde-resolver")) {
     isTransitive = false
   }
@@ -41,7 +75,6 @@ val appBsn = "cn.varsa.pde"
 val appVersion = "1.0.0"
 val runtimeVersion = project.version.toString()
 
-val eclipseSdkDir = providers.gradleProperty("eclipseSdk").map { file(it) }
 val launcherJar = equinoxLauncherJar(eclipseSdkDir)
 
 // FeaturesAndBundlesPublisher wants a directory containing a `plugins/` folder,
@@ -74,6 +107,8 @@ val appBundleJar by tasks.registering(Jar::class) {
   }
 
   from(layout.projectDirectory.file("plugin.xml"))
+  // The applications themselves, at the bundle root ("." on the Bundle-ClassPath).
+  from(sourceSets.main.map { it.output })
   into("lib") { from(appLibs) }
 }
 

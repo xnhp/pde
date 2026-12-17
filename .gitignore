@@ -1042,6 +1042,8 @@ test/
 !core/**/src/test/**
 !intellij/**/src/test/
 !intellij/**/src/test/**
+!tools/**/src/test/
+!tools/**/src/test/**
 
 ### Vuejs ###
 # Recommended template: Node.gitignore

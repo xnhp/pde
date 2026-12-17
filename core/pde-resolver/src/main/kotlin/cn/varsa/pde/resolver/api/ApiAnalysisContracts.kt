@@ -17,7 +17,7 @@ data class BatchApiAnalyzerInput(
   val preferences: Map<String, String> = emptyMap(),
   val workspaceDataDir: String? = null,
   val applyApiFilters: Boolean = true,
-  /** Run the result-shape heuristic ([ApiAnalysisSanity.degradedResultMessage]) after each bundle. */
+  /** Run the result-shape heuristic (`ApiAnalysisSanity.degradedResultMessage` in :pde-runtime) after each bundle. */
   val sanityCheck: Boolean = true,
   /** When set, the harness writes an [ApiAnalysisFailureSummary] here for every failed bundle. */
   val failureSummaryPath: String? = null

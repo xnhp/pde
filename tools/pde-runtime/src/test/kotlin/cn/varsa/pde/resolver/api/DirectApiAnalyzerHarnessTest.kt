@@ -736,7 +736,8 @@ class DirectApiAnalyzerHarnessTest {
   private fun isEmbeddedApplicationLibrary(path: Path): Boolean {
     val metadata = readBundleMetadata(path)
     if (metadata == null) {
-      return path.name.startsWith("kotlin-") || path.name.contains("jackson-")
+      // pde-resolver carries the JSON contracts the application reads and writes.
+      return path.name.startsWith("kotlin-") || path.name.contains("jackson-") || path.name.startsWith("pde-resolver")
     }
     return metadata.bsn in privateApplicationLibraryIds
   }

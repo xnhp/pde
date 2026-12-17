@@ -1,6 +1,3 @@
-import eclipsep2.pinnedRuntimeBundleCacheDir
-import eclipsep2.pinnedRuntimeBundleJar
-
 plugins {
   alias(libs.plugins.kotlin)
 }
@@ -11,35 +8,17 @@ repositories {
   mavenCentral()
 }
 
-// DirectApiAnalyzerHarness compiles against org.eclipse.pde.api.tools' internal (non-exported)
-// packages, so an independently-versioned Maven coordinate here can silently drift from whatever
-// version the runtime actually loads (see EX-106 follow-up: the NoSuchMethodError this caused).
-// Source the compile-time jar from the same pinned bundle set the shared :pde-runtime uses (see
-// pinnedRuntimeBundleJar() in buildSrc), so a runtime-bundles.lock bump can't leave this on a
-// different version.
-val eclipseSdkDir = providers.gradleProperty("eclipseSdk").map { file(it) }
-val apiAnalyzerLockFile = rootProject.layout.projectDirectory.file("tools/pde-runtime/runtime-bundles.lock")
-val apiToolsJar = pinnedRuntimeBundleJar(
-  lockFile = provider { apiAnalyzerLockFile },
-  cacheDir = pinnedRuntimeBundleCacheDir(),
-  sdkDir = eclipseSdkDir,
-  namePrefix = "org.eclipse.pde.api.tools_"
-)
-
+// The code that runs as Eclipse applications inside the shared runtime (API analyzer, workspace
+// setup, JDT build) lives in :pde-runtime, so this module and the CLI need none of the Eclipse
+// platform libraries. What stays here is used in-process by the CLI and the IntelliJ plugin, plus
+// the JSON contracts both sides of a runtime application share.
 dependencies {
   // Root disables default stdlib; add explicitly
   implementation(kotlin("stdlib"))
   api("org.osgi:osgi.core:8.0.0")
   implementation("com.fasterxml.jackson.module:jackson-module-kotlin:2.17.1")
-  implementation("org.eclipse.jdt:org.eclipse.jdt.core:3.45.0")
-  // Pulled in transitively by org.eclipse.pde.api.tools before; declared explicitly now that
-  // api.tools itself comes from the pinned jar below instead of Maven. Their own versions aren't
-  // the drift-prone part (DirectApiAnalyzerHarness only reaches into api.tools' internals).
-  implementation("org.eclipse.pde:org.eclipse.pde.core:3.20.0")
-  implementation("org.eclipse.jdt:org.eclipse.jdt.launching:3.23.100")
-  // Not linked into any jar we ship: at runtime this bundle is supplied by the OSGi
-  // Require-Bundle wiring (see tools/pde-runtime/build.gradle.kts), never a flat classpath jar.
-  compileOnly(files(apiToolsJar))
+  // The standalone JDT batch compiler behind `pde compile` (EcjCompiler).
+  implementation("org.eclipse.jdt:ecj:3.45.0")
 
   testImplementation(libs.junit)
   testImplementation(kotlin("test"))
