@@ -47,7 +47,7 @@ object WorkspaceModuleBuilder {
           val hasSources = descriptor.sourceRoots.isNotEmpty()
           if (!allowMissingClasses && hasSources && moduleDir.toFile().isDirectory && !containsClasses(devClassPaths)) {
             val requested = classRoots.joinToString(", ") { moduleDir.resolve(it).toString() }
-            throw WorkspaceModuleException(
+            throw MissingCompiledClassesException(
               "No compiled classes found for workspace bundle $bsn. Checked: $requested"
             )
           }

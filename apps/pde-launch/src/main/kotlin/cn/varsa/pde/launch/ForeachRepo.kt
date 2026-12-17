@@ -6,6 +6,7 @@ import cn.varsa.pde.resolver.cli.maturityTag
 import cn.varsa.pde.resolver.cli.config.LaunchConfig
 import cn.varsa.pde.resolver.cli.config.LaunchConfigContext
 import cn.varsa.pde.resolver.cli.config.LaunchConfigLoader
+import cn.varsa.pde.resolver.cli.Prerequisites
 import kotlinx.cli.ArgParser
 import kotlinx.cli.ArgType
 import kotlinx.cli.default
@@ -34,7 +35,7 @@ object ForeachRepoCommand {
     val workingDir = Paths.get("").toAbsolutePath()
     val configPath = resolveConfigPath(workingDir, configOpt)
     if (configPath == null) {
-      System.err.println("No launch config found (pde.yaml/launch.yaml/pde-launch.yaml). Use --config.")
+      System.err.println(Prerequisites.noLaunchConfig())
       return 1
     }
 

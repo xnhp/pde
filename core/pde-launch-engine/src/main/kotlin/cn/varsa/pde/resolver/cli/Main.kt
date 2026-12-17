@@ -573,7 +573,7 @@ fun launchMain(args: Array<String>, commandName: String = "pde run"): Int {
     }
     val configContext = LaunchConfigLoader.load(discoveredConfig).copy(clean = clean)
     val selected = selectLaunchConfig(configContext, launchName, debug)
-    if (selected == null) return 0
+    if (selected == null) return 2
     val osgiContext = applyOsgiDebug(selected, osgiDebug)
     val targetDefinition = resolveTargetDefinition(osgiContext)
     val targetArgs = resolveTargetArgs(osgiContext, targetDefinition)
@@ -589,8 +589,8 @@ fun launchMain(args: Array<String>, commandName: String = "pde run"): Int {
   }
 
   if (targetRoots.isEmpty()) {
-    logger.severe("No --target-root specified")
-    return 0
+    logger.severe("${Prerequisites.noLaunchConfig()} (A legacy launch without a config takes --target-root.)")
+    return 2
   }
 
   val targetPaths = targetRoots.map { Paths.get(it) }
@@ -660,22 +660,24 @@ fun prepareRunMain(args: Array<String>): Int {
   }
   val discoveredConfig = configFile?.let { Paths.get(it) } ?: discoverConfigFile()
   if (discoveredConfig == null) {
-    logger.severe("pde prepare-run needs a YAML config with a 'launches' entry; none was given or discovered.")
+    logger.severe("pde prepare-run needs a YAML config with a 'launches' entry. ${Prerequisites.noLaunchConfig()}")
     return 2
   }
   val context = selectLaunchConfig(LaunchConfigLoader.load(discoveredConfig), launchName, debugJvm = false) ?: return 2
   val profilePath = resolveProfilePath(context)
-  if (profilePath == null || !Files.exists(profilePath)) {
-    logger.severe(
-      "Target profile ${profilePath ?: "path"} missing; set target.profileId + target.p2Path and run pde target install."
-    )
+  if (profilePath == null) {
+    logger.severe("target profile path missing in YAML config; set target.profileId + target.p2Path.")
+    return 2
+  }
+  if (!Files.exists(profilePath)) {
+    logger.severe(Prerequisites.targetNotInstalled(profilePath))
     return 2
   }
   logActiveExtraBundles(configuredExtraBundles(context))
   val workspaceInputs = try {
-    WorkspaceModuleResolver.resolve(context)
+    resolveCompiledWorkspaceInputs(context)
   } catch (e: WorkspaceModuleException) {
-    logger.severe("${e.message}. Run pde compile first.")
+    logger.severe(e.message)
     return 1
   }
   val targetIndex = TargetPlatformCache.buildWithCache(listOf(profilePath))
@@ -805,7 +807,7 @@ private fun loadTargetInspectionContext(configFileOpt: String?, configPos: Strin
   val configFile = configFileOpt ?: configPos?.takeIf { looksLikeYamlFile(it) }
   val discoveredConfig = configFile?.let { Paths.get(it) } ?: discoverConfigFile()
   if (discoveredConfig == null) {
-    logger.severe("Missing --config and no launch config discovered in current directory")
+    logger.severe(Prerequisites.noLaunchConfig())
     return null
   }
   if (configFile == null) {
@@ -819,9 +821,7 @@ private fun loadTargetInspectionContext(configFileOpt: String?, configPos: Strin
     return null
   }
   if (!Files.exists(profilePath)) {
-    logger.severe(
-      "target profile registry does not exist: $profilePath (check target.profileId/target.p2Path or run pde target install)"
-    )
+    logger.severe(Prerequisites.targetNotInstalled(profilePath))
     return null
   }
   if (!Files.isDirectory(profilePath)) {
@@ -830,7 +830,7 @@ private fun loadTargetInspectionContext(configFileOpt: String?, configPos: Strin
   }
   val snapshots = listProfileSnapshots(profilePath)
   if (snapshots.isEmpty()) {
-    logger.severe("No profile snapshots found under ${profilePath.toAbsolutePath().normalize()}")
+    logger.severe("No profile snapshots found under ${profilePath.toAbsolutePath().normalize()}. ${Prerequisites.runFirst("pde target install")}")
     return null
   }
   return TargetInspectionContext(
@@ -887,7 +887,7 @@ private fun loadTargetConfigContext(configFileOpt: String?, configPos: String?):
   val configFile = configFileOpt ?: configPos?.takeIf { looksLikeYamlFile(it) }
   val discoveredConfig = configFile?.let { Paths.get(it) } ?: discoverConfigFile()
   if (discoveredConfig == null) {
-    logger.severe("Missing --config and no launch config discovered in current directory")
+    logger.severe(Prerequisites.noLaunchConfig())
     return null
   }
   if (configFile == null) {
@@ -1282,6 +1282,9 @@ internal fun targetHealthMain(args: Array<String>, commandName: String = "pde ta
 
   val context = loadTargetConfigContext(configFileOpt, configPos) ?: return 2
   val health = scanBundlePoolHealth(context)
+  if (!Files.isDirectory(health.bundlePool)) {
+    logger.severe(Prerequisites.bundlePoolMissing(health.bundlePool))
+  }
   if (json) {
     println(jsonMapper.writerWithDefaultPrettyPrinter().writeValueAsString(healthPayload(health, limit)))
   } else {
@@ -1312,6 +1315,10 @@ internal fun targetRepairQuarantineMain(args: Array<String>): Int {
   configureLogging(Level.INFO, shouldUseColor())
 
   val context = loadTargetConfigContext(configFileOpt, configPos) ?: return 2
+  configuredBundlePool(context).takeUnless { Files.isDirectory(it) }?.let { missingBundlePool ->
+    logger.severe(Prerequisites.bundlePoolMissing(missingBundlePool))
+    return 2
+  }
   val health = scanBundlePoolHealth(context)
   logger.info("Repair quarantine: scanned ${health.bundlePool.toAbsolutePath().normalize()} and found ${health.issues.size} health issue(s).")
   val sources = health.missingFeaturePins
@@ -1355,6 +1362,10 @@ internal fun targetRepairRebuildIndexMain(args: Array<String>): Int {
 
   val context = loadTargetConfigContext(configFileOpt, configPos) ?: return 2
   val bundlePool = configuredBundlePool(context)
+  if (!Files.isDirectory(bundlePool)) {
+    logger.severe(Prerequisites.bundlePoolMissing(bundlePool))
+    return 2
+  }
   val artifacts = physicalBundlePoolArtifacts(bundlePool)
   logger.info("Repair rebuild-index: found ${artifacts.size} physical bundle/feature artifact(s) in $bundlePool.")
   val artifactsXml = bundlePool.resolve("artifacts.xml")
@@ -2762,15 +2773,16 @@ private fun prepareLaunch(
   extraProgramArgs: List<String> = emptyList(),
   includeDevProperties: Boolean = true
 ): PreparedLaunch {
-  val workspaceInputs = WorkspaceModuleResolver.resolve(context)
   val profilePath = resolveProfilePath(context)
     ?: error(
       "Target profile path missing in YAML config. Add a target section to pde.yaml " +
         "(set target.profileId + target.p2Path). See docs/config-yaml.md#target."
     )
   if (!Files.exists(profilePath)) {
-    error("profilePath does not exist: $profilePath (check launch.yaml or export the profile)")
+    error(Prerequisites.targetNotInstalled(profilePath))
   }
+  // After the target check: `pde compile` needs the installed target too.
+  val workspaceInputs = resolveCompiledWorkspaceInputs(context)
   val targetIndex = TargetPlatformCache.buildWithCache(listOf(profilePath))
   val layoutResolution = LaunchLayoutResolver.resolve(context)
   val layout = layoutResolution.layout
@@ -2790,6 +2802,35 @@ private fun prepareLaunch(
     includeDevProperties
   )
   return PreparedLaunch(command, planResult, layout)
+}
+
+/**
+ * The workspace bundles of [context] for a command that launches them. A bundle with Java sources but no
+ * compiled classes, whether its class roots are empty or don't exist yet, fails with a
+ * [WorkspaceModuleException] that names `pde compile`.
+ */
+private fun resolveCompiledWorkspaceInputs(context: LaunchConfigContext): cn.varsa.pde.resolver.launch.WorkspaceInputs {
+  val inputs = try {
+    WorkspaceModuleResolver.resolve(context)
+  } catch (e: cn.varsa.pde.resolver.workspace.MissingCompiledClassesException) {
+    throw WorkspaceModuleException("${e.message}. ${Prerequisites.runFirst("pde compile")}")
+  }
+  // The resolver skips class roots that don't exist, so a bundle that was never compiled has no dev classpath.
+  val neverCompiled = inputs.descriptors
+    .filter { hasJavaSources(it.sourceRoots) }
+    .map { it.manifest.bundleSymbolicName?.key ?: it.path.fileName.toString() }
+    .filter { it !in inputs.devProperties }
+  if (neverCompiled.isNotEmpty()) {
+    throw WorkspaceModuleException(
+      "No compiled classes found for workspace bundle(s) ${neverCompiled.joinToString(", ")}. " +
+        Prerequisites.runFirst("pde compile")
+    )
+  }
+  return inputs
+}
+
+private fun hasJavaSources(sourceRoots: List<Path>): Boolean = sourceRoots.any { root ->
+  Files.isDirectory(root) && Files.walk(root).use { paths -> paths.anyMatch { it.toString().endsWith(".java") } }
 }
 
 /** The plan of one launch, with the launcher options and extra config.ini properties that go with it. */
@@ -3498,7 +3539,7 @@ private fun targetInstallApiBaselineMain(args: Array<String>): Int {
   val configFile = configFileOpt ?: configPosOpt?.takeIf { looksLikeYamlFile(it) }
   val resolvedConfigFile = configFile?.let { Paths.get(it) } ?: discoverConfigFile()
   if (resolvedConfigFile == null) {
-    logger.severe("Missing --config and no launch config discovered in current directory.")
+    logger.severe(Prerequisites.noLaunchConfig())
     return 2
   }
   if (configFile == null) {
@@ -3772,7 +3813,7 @@ internal fun targetMain(
   val configFile = configFileOpt ?: configPosValue?.takeIf { looksLikeYamlFile(it) }
   val discoveredConfig = configFile?.let { Paths.get(it) } ?: discoverConfigFile()
   if (discoveredConfig == null) {
-    logger.severe("Missing --config and no launch config discovered in current directory")
+    logger.severe(Prerequisites.noLaunchConfig())
     return 2
   }
   if (configFile == null) {
@@ -3919,7 +3960,7 @@ internal fun targetMirrorMain(
   val configFile = configFileOpt ?: configPosValue?.takeIf { looksLikeYamlFile(it) }
   val discoveredConfig = configFile?.let { Paths.get(it) } ?: discoverConfigFile()
   if (discoveredConfig == null) {
-    logger.severe("Missing --config and no launch config discovered in current directory")
+    logger.severe(Prerequisites.noLaunchConfig())
     return 2
   }
   if (configFile == null) {
@@ -4193,7 +4234,7 @@ private fun testMain(args: Array<String>): Int {
 
   val discoveredConfig = configFile?.let { Paths.get(it) } ?: discoverConfigFile()
   if (discoveredConfig == null) {
-    logger.severe("Missing --config and no launch config discovered in current directory")
+    logger.severe(Prerequisites.noLaunchConfig())
     return 2
   }
   if (configFile == null) {
@@ -4348,7 +4389,7 @@ internal fun apiBaselineCheckMain(
   val configFile = configFileOpt ?: configPosOpt?.takeIf { looksLikeYamlFile(it) }
   val resolvedConfigFile = configFile?.let { Paths.get(it) } ?: discoverConfigFile()
   if (resolvedConfigFile == null) {
-    logger.severe("Missing --config and no launch config discovered in current directory.")
+    logger.severe(Prerequisites.noLaunchConfig())
     return 2
   }
   if (!Files.exists(resolvedConfigFile)) {
@@ -4426,7 +4467,7 @@ internal fun apiBaselineCheckMain(
     return 2
   }
   if (!Files.exists(profilePath)) {
-    logger.severe("Target profile path does not exist: ${profilePath.toAbsolutePath().normalize()}")
+    logger.severe(Prerequisites.targetNotInstalled(profilePath.toAbsolutePath().normalize()))
     return 2
   }
 
@@ -4702,7 +4743,7 @@ fun workspaceSetupMain(
 
   val configFile = configFileOpt ?: discoverConfigFile()?.toString()
   if (configFile == null) {
-    logger.severe("Missing --config and no launch config discovered in current directory.")
+    logger.severe(Prerequisites.noLaunchConfig())
     return 2
   }
   val resolvedConfigFile = Paths.get(configFile)
@@ -4722,7 +4763,7 @@ fun workspaceSetupMain(
     return 2
   }
   if (!Files.exists(profilePath)) {
-    logger.severe("target profile registry does not exist: $profilePath (check target.profileId/target.p2Path or run pde target install)")
+    logger.severe(Prerequisites.targetNotInstalled(profilePath))
     return 2
   }
 
@@ -4892,13 +4933,11 @@ fun compileMain(args: Array<String>): Int {
     val profilePath = resolveProfilePath(configContext)
     if (profilePath == null) {
       logger.severe("target profile path missing in YAML config; set target.profileId + target.p2Path.")
-      return 0
+      return 2
     }
     if (!Files.exists(profilePath)) {
-      logger.severe(
-        "target profile registry does not exist: $profilePath (check target.profileId/target.p2Path or run pde target install)"
-      )
-      return 0
+      logger.severe(Prerequisites.targetNotInstalled(profilePath))
+      return 2
     }
 
     val targetIndex = TargetPlatformCache.buildWithCache(listOf(profilePath))
@@ -4991,11 +5030,11 @@ fun compileMain(args: Array<String>): Int {
   }
 
   if (configFile == null) {
-    logger.severe("No launch config found (pde.yaml/launch.yaml/pde-launch.yaml). Use --config.")
+    logger.severe(Prerequisites.noLaunchConfig())
   } else {
     logger.severe("Launch config not found at ${Paths.get(configFile).toAbsolutePath()}")
   }
-  return 0
+  return 2
 }
 
 private fun formatDuration(durationMillis: Long): String {

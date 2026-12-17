@@ -154,8 +154,8 @@ class JdtlsInitTest {
     }
     assertEquals(1, exitCode)
     assertTrue(
-      stderr.contains("No launch config found"),
-      "Expected no-config-found error, got: $stderr"
+      stderr.contains("No launch config found") && stderr.contains("run 'pde init-config' first"),
+      "Expected no-config-found error naming pde init-config, got: $stderr"
     )
   }
 
