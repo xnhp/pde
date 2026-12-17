@@ -1,0 +1,16 @@
+# Fixture of scripts/release-smoke-test.sh. release-smoke-test.sh copies this directory and sets
+# target.bundlePool to a shared cache, so repeated runs download the target only once.
+target:
+  definition: smoke.target
+  bundlePool: @BUNDLE_POOL@
+bundles:
+  - path: smoke.bundle
+  - path: smoke.bundle.tests
+launches:
+  - name: smoke
+    application: smoke.bundle.app
+tests:
+  - name: smoke
+    testPluginName: smoke.bundle.tests
+    className: smoke.bundle.tests.GreeterTest
+    runner: junit4
