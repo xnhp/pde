@@ -231,11 +231,6 @@ class WorkspaceSetupService {
     }
 
     companion object {
-        /**
-         * Visible-mode projects are placed directly at their bundle's real filesystem location
-         * ([IProjectDescription.setLocation]), so the BSN alone is a stable, unique Eclipse
-         * project name — no path-derived disambiguation needed.
-         */
-        fun projectName(bsn: String): String = bsn
+        fun projectName(bsn: String): String = WorkspaceProjectNames.projectName(bsn)
     }
 }

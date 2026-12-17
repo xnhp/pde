@@ -27,6 +27,16 @@ data class WorkspaceProjectSpec(
     val testBundle: Boolean = false
 )
 
+/**
+ * Names of the Eclipse projects the workspace setup application creates. Visible-mode projects are
+ * placed directly at their bundle's real filesystem location, so the BSN alone is a stable, unique
+ * Eclipse project name; no path-derived disambiguation needed. The CLI uses the same names to point
+ * the API analyzer at those projects.
+ */
+object WorkspaceProjectNames {
+    fun projectName(bsn: String): String = bsn
+}
+
 data class WorkspaceSetupInput(
     val projects: List<WorkspaceProjectSpec> = emptyList(),
     val targetClasspath: List<String> = emptyList()

@@ -94,9 +94,9 @@ import kotlin.system.exitProcess
 import cn.varsa.pde.resolver.workspace.WorkspaceBundleLoader
 import cn.varsa.pde.resolver.workspace.WorkspaceDefaults
 import cn.varsa.pde.resolver.workspace.WorkspaceModuleException
+import cn.varsa.pde.resolver.workspace.WorkspaceProjectNames
 import cn.varsa.pde.resolver.workspace.WorkspaceSetupInput
 import cn.varsa.pde.resolver.workspace.WorkspaceSetupInputJson
-import cn.varsa.pde.resolver.workspace.WorkspaceSetupService
 import cn.varsa.pde.resolver.workspace.JdtBuildInput
 import cn.varsa.pde.resolver.workspace.JdtBuildInputJson
 import cn.varsa.pde.resolver.workspace.toWorkspaceProjectSpec
@@ -4581,7 +4581,7 @@ internal fun apiBaselineCheckMain(
       apiFilterFile = descriptor.path.resolve(".settings").resolve(".api_filters")
     )
     val workspaceProjectName: String? = if (workspaceDataPath != null) {
-      WorkspaceSetupService.projectName(currentBsn)
+      WorkspaceProjectNames.projectName(currentBsn)
     } else null
     currentBundleInfos += CurrentBundleInfo(
       currentBundle = builtInput.currentBundle.copy(workspaceProjectName = workspaceProjectName),
