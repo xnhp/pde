@@ -15,7 +15,8 @@ via Eclipse project import rather than trying Maven/Gradle import first.
    `.vscode/launch.json` (only if absent — never clobbers your own) for the
    `launches:`/`tests:` entries in `pde.yaml`, covered in detail below. It does not
    generate any JDT LS project metadata.
-4. Run `pde lsp init` from the same root. This runs the same `pde jdt-workspace init`
+4. Run `pde lsp init` from the same root (once per pde version, `pde runtimes install` first: the
+   Equinox app below runs on the shared pde runtime, which the CLI download does not contain). This runs the same `pde jdt-workspace init`
    Equinox app used by `pde api-baseline check`/`pde jdt-workspace build` to materialize
    real `.project`/`.classpath` files directly at each bundle's own directory (visible-mode
    project placement — VS Code's bundled JDT LS has no way to consume a shared,

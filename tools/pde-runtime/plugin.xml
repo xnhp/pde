@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plugin>
+  <!-- Application IDs are <bundle>.<extension id>: cn.varsa.pde.api_analyzer etc. -->
+  <extension id="api_analyzer" point="org.eclipse.core.runtime.applications">
+    <application>
+      <run class="cn.varsa.pde.resolver.api.DirectApiAnalyzerApplication"/>
+    </application>
+  </extension>
+  <extension id="workspace_setup" point="org.eclipse.core.runtime.applications">
+    <application>
+      <run class="cn.varsa.pde.resolver.workspace.WorkspaceSetupApplication"/>
+    </application>
+  </extension>
+  <extension id="jdt_build" point="org.eclipse.core.runtime.applications">
+    <application>
+      <run class="cn.varsa.pde.resolver.compile.JdtBuildApplication"/>
+    </application>
+  </extension>
+</plugin>

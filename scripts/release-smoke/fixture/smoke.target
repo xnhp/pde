@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<?pde version="3.8"?>
+<target name="pde release smoke test" sequenceNumber="1">
+  <locations>
+    <location includeAllPlatforms="false" includeConfigurePhase="false" includeMode="planner" includeSource="false" type="InstallableUnit">
+      <unit id="org.eclipse.equinox.launcher" version="0.0.0"/>
+      <unit id="org.eclipse.equinox.simpleconfigurator" version="0.0.0"/>
+      <unit id="org.eclipse.osgi.compatibility.state" version="0.0.0"/>
+      <unit id="org.apache.felix.scr" version="0.0.0"/>
+      <unit id="org.eclipse.core.runtime" version="0.0.0"/>
+      <unit id="org.eclipse.pde.junit.runtime" version="0.0.0"/>
+      <unit id="org.eclipse.jdt.junit4.runtime" version="0.0.0"/>
+      <unit id="org.junit" version="0.0.0"/>
+      <repository location="https://download.eclipse.org/releases/2024-12"/>
+    </location>
+  </locations>
+</target>

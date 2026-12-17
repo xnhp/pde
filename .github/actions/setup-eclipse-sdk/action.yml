@@ -16,7 +16,7 @@ inputs:
     description: >-
       Also populate $GRADLE_USER_HOME/caches/pde-pinned-runtime-bundles via
       regeneratePinnedRuntimeBundles. Required by anything that materializes a runtime
-      (distZip, buildPlugin); not needed for a -PskipEclipseRuntimes check.
+      (distZip, runtimeDist, buildPlugin); not needed for a -PskipEclipseRuntimes check.
     required: false
     default: "false"
 
@@ -73,10 +73,8 @@ runs:
       run: |
         set -euo pipefail
         ./gradlew --no-daemon \
-          :api-analyzer:regeneratePinnedRuntimeBundles \
+          :pde-runtime:regeneratePinnedRuntimeBundles \
           :target-installer:regeneratePinnedRuntimeBundles \
-          :workspace-setup:regeneratePinnedRuntimeBundles \
-          :jdt-build:regeneratePinnedRuntimeBundles \
           -PeclipseSdk=/opt/eclipse-sdk
 
     # regeneratePinnedRuntimeBundles rewrites the lockfiles from the resolution it just ran, so a

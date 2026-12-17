@@ -83,7 +83,9 @@ object EclipseJars {
     fun classLoaderFor(eclipseHome: Path): URLClassLoader {
         val jars = EclipseJarLocator.locate(eclipseHome)
         val urls = jars.map { it.toUri().toURL() }.toTypedArray()
-        return URLClassLoader(urls, ClassLoader.getSystemClassLoader())
+        // Not the application class loader as parent: the CLI's own ecj (for `pde compile`) would
+        // shadow the runtime's JDT compiler classes and break its formatter with linkage errors.
+        return URLClassLoader(urls, ClassLoader.getPlatformClassLoader())
     }
 }
 

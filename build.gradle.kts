@@ -39,6 +39,14 @@ subprojects {
     extensions.configure<KotlinJvmProjectExtension>("kotlin") {
       jvmToolchain(21)
     }
+    // `pde --version` and `pde runtimes` read the CLI version from here; the runtime archive of
+    // the same build carries the same version (tools/pde-runtime).
+    val implementationVersion = project.version.toString()
+    tasks.named<Jar>("jar") {
+      manifest {
+        attributes("Implementation-Version" to implementationVersion)
+      }
+    }
   }
 }
 
@@ -52,7 +60,7 @@ tasks.register("buildTargetInstallerLauncher") {
   dependsOn(":target-installer:targetInstallerLauncherJar")
 }
 
-// Shared by :api-analyzer and :target-installer: both need p2 metadata for the
+// Shared by :pde-runtime and :target-installer: both need p2 metadata for the
 // local Eclipse SDK to let `p2.director` resolve runtime IUs offline, rather than
 // falling back to a remote p2 site on every build. Registered once at the root so
 // both consumers -- and, via the local build cache, repeat invocations -- reuse a

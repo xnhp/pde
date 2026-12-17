@@ -4,9 +4,6 @@ plugins {
 }
 
 evaluationDependsOn(":target-installer")
-evaluationDependsOn(":api-analyzer")
-evaluationDependsOn(":workspace-setup")
-evaluationDependsOn(":jdt-build")
 
 repositories {
   mavenCentral()
@@ -47,18 +44,9 @@ distributions {
       from(targetInstallerProject.layout.buildDirectory.file("libs/target-installer-launcher.jar")) {
         into("lib")
       }
-      val apiAnalyzerProject = project(":api-analyzer")
-      from(apiAnalyzerProject.layout.buildDirectory.file("libs/api-baseline-runtime.zip")) {
-        into("lib")
-      }
-      val workspaceSetupProject = project(":workspace-setup")
-      from(workspaceSetupProject.layout.buildDirectory.file("libs/workspace-setup-runtime.zip")) {
-        into("lib")
-      }
-      val jdtBuildProject = project(":jdt-build")
-      from(jdtBuildProject.layout.buildDirectory.file("libs/jdt-build-runtime.zip")) {
-        into("lib")
-      }
+      // The optional commands' Eclipse runtime is a separate release asset (:pde-runtime:runtimeDist),
+      // installed with `pde runtimes install`; only the p2 target installer, which `pde target install`
+      // needs, ships in the distribution.
     }
   }
 }
@@ -66,9 +54,6 @@ distributions {
 listOf("assembleDist", "distTar", "distZip", "installDist").forEach { taskName ->
   tasks.named(taskName) {
     dependsOn(":target-installer:targetInstallerLauncherJar")
-    dependsOn(":api-analyzer:apiAnalyzerRuntimeZip")
-    dependsOn(":workspace-setup:workspaceSetupRuntimeZip")
-    dependsOn(":jdt-build:jdtBuildRuntimeZip")
   }
 }
 
@@ -79,17 +64,6 @@ tasks.register("verifyTargetInstallerLauncherInDist") {
   doLast {
     if (!launcherJar.get().asFile.isFile) {
       throw org.gradle.api.GradleException("pde distribution is missing lib/target-installer-launcher.jar")
-    }
-  }
-}
-
-tasks.register("verifyApiAnalyzerRuntimeInDist") {
-  dependsOn(tasks.named("installDist"))
-  val runtimeArchive = layout.buildDirectory.file("install/pde/lib/api-baseline-runtime.zip")
-  inputs.file(runtimeArchive)
-  doLast {
-    if (!runtimeArchive.get().asFile.isFile) {
-      throw org.gradle.api.GradleException("pde distribution is missing lib/api-baseline-runtime.zip")
     }
   }
 }

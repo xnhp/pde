@@ -102,6 +102,7 @@ Invalid configuration may cause the run to not discover tests, in which the comm
 See `pde api-baseline check --help`.
 
 Make sure the following prerequisites are met:
+- `pde runtimes install` (once per pde version; `pde runtimes status` shows whether it is installed)
 - `pde target install`
 - `pde target install api-baseline`
 - `pde compile`
