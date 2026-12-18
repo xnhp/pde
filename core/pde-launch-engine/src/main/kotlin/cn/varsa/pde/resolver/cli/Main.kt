@@ -2462,14 +2462,6 @@ private fun resolveP2DirectorLauncher(
   installerPath: Path?,
   targetDefinition: Path?
 ): Path? {
-  val localP2Director = Paths.get("/home/ben/Desktop/ap-dev-setup/p2-director/p2-director")
-  if (Files.exists(localP2Director)) {
-    return localP2Director
-  }
-  val fallbackEclipse = Paths.get("/home/ben/eclipse/eclipse")
-  if (Files.exists(fallbackEclipse)) {
-    return fallbackEclipse
-  }
   val candidates = mutableListOf<Path>()
   if (installPath != null) {
     candidates.add(installPath.resolve("eclipse"))
@@ -4030,7 +4022,12 @@ internal fun targetMirrorMain(
   val installerPath = targetConfig.installer?.let { issueContext.baseDir.resolve(it).normalize() }
   val launcherExecutable = launcherResolver(installPath, installerPath, targetDefinition)
   if (launcherExecutable == null) {
-    logger.severe("Missing p2 director launcher under target.install or target.installer.")
+    logger.severe(
+      "No Eclipse launcher found to run the p2 mirror application. Set target.install in ${issueContext.file} to " +
+        "an Eclipse installation with the p2 director: a directory with an 'eclipse' or 'launcher' executable, " +
+        "directly, under .target/install/ or in a standalone-install-* subdirectory. The directory of " +
+        "target.installer is searched the same way."
+    )
     return 2
   }
 
