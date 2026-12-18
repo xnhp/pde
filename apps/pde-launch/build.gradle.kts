@@ -4,7 +4,6 @@ plugins {
 }
 
 evaluationDependsOn(":target-installer")
-evaluationDependsOn(":pde-runtime")
 
 repositories {
   mavenCentral()
@@ -45,12 +44,9 @@ distributions {
       from(targetInstallerProject.layout.buildDirectory.file("libs/target-installer-launcher.jar")) {
         into("lib")
       }
-      // pde's own app bundle of the optional commands' Eclipse runtime. `pde runtimes install` copies it
-      // into the runtime next to the Eclipse bundles it installs from Eclipse's p2 repository (see
-      // PdeRuntime); it has to come from the same build as the CLI, so it ships here.
-      from(project(":pde-runtime").tasks.named("appBundleJar")) {
-        into("lib/pde-runtime")
-      }
+      // The optional commands' Eclipse runtime is a separate release asset (:pde-runtime:runtimeDist),
+      // installed with `pde runtimes install`; only the p2 target installer, which `pde target install`
+      // needs, ships in the distribution.
     }
   }
 }
@@ -58,18 +54,6 @@ distributions {
 listOf("assembleDist", "distTar", "distZip", "installDist").forEach { taskName ->
   tasks.named(taskName) {
     dependsOn(":target-installer:targetInstallerLauncherJar")
-  }
-}
-
-tasks.register("verifyPdeRuntimeAppBundleInDist") {
-  dependsOn(tasks.named("installDist"))
-  val appBundleDir = layout.buildDirectory.dir("install/pde/lib/pde-runtime")
-  inputs.dir(appBundleDir)
-  doLast {
-    val jars = appBundleDir.get().asFile.listFiles { f -> f.name.startsWith("cn.varsa.pde") && f.name.endsWith(".jar") }.orEmpty()
-    if (jars.size != 1) {
-      throw org.gradle.api.GradleException("pde distribution must contain exactly one lib/pde-runtime/cn.varsa.pde*.jar, found ${jars.size}")
-    }
   }
 }
 

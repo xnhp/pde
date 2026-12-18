@@ -9,7 +9,7 @@ import java.nio.file.Paths
 
 /**
  * `pde runtimes install|status|remove`: manages the shared Eclipse runtime of the optional commands
- * (see [PdeRuntime]). Nothing else installs it; the optional commands only look for it
+ * (see [PdeRuntime]). Nothing else downloads it; the optional commands only look for it
  * ([requiresPdeRuntime]).
  */
 internal object RuntimesCommand {
@@ -18,23 +18,16 @@ internal object RuntimesCommand {
 
   fun install(args: Array<String>): Int {
     var from: String? = null
-    var repository: String? = null
     var force = false
     var index = 0
     while (index < args.size) {
       when (val arg = args[index]) {
         "--from" -> from = args.getOrNull(++index) ?: return usageError("--from needs a path to a runtime archive")
-        "--repository" -> repository = args.getOrNull(++index) ?: return usageError("--repository needs a p2 repository URL")
         "--force" -> force = true
-        else -> when {
-          arg.startsWith("--from=") -> from = arg.removePrefix("--from=")
-          arg.startsWith("--repository=") -> repository = arg.removePrefix("--repository=")
-          else -> return usageError("Unknown argument '$arg'")
-        }
+        else -> if (arg.startsWith("--from=")) from = arg.removePrefix("--from=") else return usageError("Unknown argument '$arg'")
       }
       index++
     }
-    if (from != null && repository != null) return usageError("--from and --repository exclude each other")
     val runtime = runtimeProvider()
     val existing = runtime.installed()
     if (existing != null && !force) {
@@ -47,9 +40,8 @@ internal object RuntimesCommand {
         println("Installing pde runtime ${runtime.cliVersion} from $archive")
         runtime.installFromArchive(archive)
       } else {
-        val source = repository ?: PdeRuntime.configuredRepository()
-        println("Installing pde runtime ${runtime.cliVersion}: ${runtime.pins.size} pinned Eclipse bundles from $source, pde's app bundle from this distribution")
-        runtime.installFromRepository(source) { println("  $it") }
+        println("Installing pde runtime ${runtime.cliVersion} from ${runtime.assetUrl}")
+        runtime.installFromRelease { println(it) }
       }
       println("Installed pde runtime ${installed.version} (${installed.bundleCount} bundles) at ${installed.dir}")
       0
@@ -68,10 +60,9 @@ internal object RuntimesCommand {
       println("runtime:      installed (${installed.bundleCount} bundles)")
       println("location:     ${installed.dir}")
     } else {
-      val invalid = runtime.invalidReason()
-      println(if (invalid == null) "runtime:      not installed" else "runtime:      not usable: $invalid")
+      println("runtime:      not installed")
       println("location:     ${runtime.installDir}")
-      println("install with: pde runtimes install${if (invalid == null) "" else " --force"}")
+      println("install with: pde runtimes install")
     }
     val others = runtime.installedVersions().filter { it != runtime.cliVersion }
     if (others.isNotEmpty()) {
@@ -109,29 +100,20 @@ internal object RuntimesCommand {
       Install the Eclipse runtime of the optional commands (api-baseline, format, jdt-workspace, lsp init/run)
 
       Those commands run on a shared Equinox runtime that is not part of the pde distribution.
-      `pde runtimes install` assembles it once per pde version: the Eclipse bundles pinned for
-      this pde come from Eclipse's p2 repository (${PdeRuntime.DEFAULT_REPOSITORY}),
-      pde's own app bundle from the distribution. It goes to ~/.cache/pde/runtimes/<pde-version>/
-      (override the root with PDE_RUNTIMES_DIR).
-      Nothing installs it implicitly: a command that needs it fails until it is installed.
+      Install it once per pde version with `pde runtimes install`; it goes to
+      ~/.cache/pde/runtimes/<pde-version>/ (override the root with PDE_RUNTIMES_DIR).
+      Nothing downloads it implicitly: a command that needs it fails until it is installed.
       The core commands (target install, compile, run, test, fetch-jars) never need it.
     """.trimIndent(),
     children = listOf(
       CliCommandLeaf(
         name = "install",
-        description = "Install the runtime of this pde version: its pinned Eclipse bundles from Eclipse's p2 repository " +
-          "(--repository for a mirror), pde's app bundle from this distribution (--from <zip> installs a locally built archive instead)",
+        description = "Download the runtime of this pde version from its GitHub release and verify its sha256 " +
+          "(--from <zip> installs a local archive, e.g. a development build)",
         handler = { args -> install(args) },
         mixinStandardHelpOptions = true,
         options = listOf(
-          CliOption(
-            listOf("--repository"),
-            "p2 repository to install the pinned Eclipse bundles from (default ${PdeRuntime.DEFAULT_REPOSITORY}, " +
-              "or ${PdeRuntime.REPOSITORY_ENV} / -D${PdeRuntime.REPOSITORY_PROPERTY}); a URL or a local directory",
-            takesValue = true,
-            valueLabel = "url"
-          ),
-          CliOption(listOf("--from"), "Install a pde-runtime-<version>.zip built by './gradlew :pde-runtime:runtimeDist' instead (offline)", takesValue = true, valueLabel = "zip"),
+          CliOption(listOf("--from"), "Install from a local pde-runtime-<version>.zip instead of downloading it; a <zip>.sha256 next to it is checked", takesValue = true, valueLabel = "zip"),
           CliOption(listOf("--force"), "Reinstall even if the runtime is already installed")
         )
       ),

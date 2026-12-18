@@ -76,23 +76,16 @@ and `Import-Package` providers must still export the requested package version.
 Eclipse (Equinox) runtime that is not part of the CLI download. Install it once per pde version:
 
 ```
-pde runtimes install    # assembles it: pinned Eclipse bundles from Eclipse's p2 repository, pde's app bundle from the CLI
+pde runtimes install    # downloads pde-runtime-<version>.zip from this version's GitHub release, checks its sha256
 pde runtimes status     # is it installed, and where
 pde runtimes remove     # delete it again (--all: the runtimes of all pde versions)
 ```
 
-`pde runtimes install` installs exactly the Eclipse bundles this pde version pins
-(`tools/pde-runtime/runtime-bundles.lock`, shipped inside the CLI) from
-`https://download.eclipse.org/releases/2024-12`, with the same p2 installer as `pde target install`,
-and copies pde's own app bundle from `lib/pde-runtime/` of the CLI. It needs network access to
-download.eclipse.org; point it at a mirror of that repository with `--repository <url>` (or
-`PDE_RUNTIMES_REPOSITORY`; a local directory works too). For offline use, install an archive built
-with `./gradlew :pde-runtime:runtimeDist` (see Development) with `pde runtimes install --from <zip>`.
-
-The runtime goes to `~/.cache/pde/runtimes/<pde-version>/` (set `PDE_RUNTIMES_DIR` for another root).
-Nothing installs it implicitly: until it is installed, those commands fail with a message that names
-`pde runtimes install`. A runtime is used only while it holds exactly the pinned bundles and the same
-app bundle as the CLI; otherwise the commands ask for `pde runtimes install --force`.
+It goes to `~/.cache/pde/runtimes/<pde-version>/` (set `PDE_RUNTIMES_DIR` for another root). Nothing
+downloads it implicitly: until it is installed, those commands fail with a message that names
+`pde runtimes install`. For offline use or a development build, install a local archive with
+`pde runtimes install --from pde-runtime-<version>.zip`; a `.sha256` file next to it is checked. The
+runtime contains pde's own code, so it must come from the same version as the CLI.
 
 The core commands (`pde target install`, `pde compile`, `pde run`, `pde test`, `pde fetch-jars`) never
 need it.
@@ -168,16 +161,12 @@ names that command, e.g. `Run 'pde target install' first.` Build these messages 
 
 - Build/install the CLI: `./gradlew :pde-cli:installDist`
   - Binary: `apps/pde-launch/build/install/pde/bin/pde`
-- The shared runtime of the optional commands: a CLI built with `installDist` installs it with
-  `pde runtimes install` like a released one (its app bundle is in `lib/pde-runtime/`).
-  - Offline, or to test the runtime without download.eclipse.org: `./gradlew :pde-runtime:runtimeDist`
-    builds `tools/pde-runtime/build/distributions/pde-runtime-<version>.zip`; install it with
-    `pde runtimes install --from <that zip>`. It has to come from the same build as the CLI.
+- Build the shared runtime of the optional commands: `./gradlew :pde-runtime:runtimeDist`
+  - Output: `tools/pde-runtime/build/distributions/pde-runtime-<version>.zip` and its `.sha256`
+  - Install it for the CLI you just built: `pde runtimes install --from <that zip>`
   - Its bundle set is pinned in `tools/pde-runtime/runtime-bundles.lock`; regenerate it with
     `./gradlew :pde-runtime:regeneratePinnedRuntimeBundles` after an Eclipse SDK bump or an
-    `installIUs` change (see `buildSrc/src/main/kotlin/EclipseP2Tasks.kt`). Every pinned bundle has to
-    be in the repository `pde runtimes install` uses by default, `p2Repositories` in
-    `gradle.properties` (`PdeRuntimeTest` checks that `PdeRuntime.DEFAULT_REPOSITORY` matches it).
+    `installIUs` change (see `buildSrc/src/main/kotlin/EclipseP2Tasks.kt`).
 - IntelliJ/PDE project setup: `pde ide-init idea`
 - JDT LS project setup: `pde ide-init jdtls` (Emacs/Eglot guide: `docs/jdtls-eglot.md`)
 
@@ -225,26 +214,30 @@ Releases are produced via the **Release** GitHub Actions workflow:
    `eclipseSdk`). It builds the distribution and the runtime archive and, with an empty runtime cache,
    checks that the optional commands fail with the `pde runtimes install` hint and the core commands
    (`target install`, `fetch-jars`, `compile`, `run`, `test`) work on a fixture project
-   (`scripts/release-smoke/fixture`); then installs the runtime with `pde runtimes install` from
-   download.eclipse.org and runs every optional command on the fixture, and does the same once more
-   with a runtime installed from the archive with `--from`. It needs network access to
-   download.eclipse.org (the target platform is cached in `~/.cache/pde/smoke-bundle-pool`). Do not
-   release when it fails.
+   (`scripts/release-smoke/fixture`); then installs the runtime with `--from` and runs every optional
+   command on the fixture. It needs network access to download.eclipse.org on the first run (the
+   target platform is cached in `~/.cache/pde/smoke-bundle-pool`). Do not release when it fails.
 4. Open the **Actions → Release → Run workflow** dialog.
    - Leave the version input empty to use the recommended version from `generateReleaseInfo`, or
      override it with a specific `X.Y.Z`.
    - Select whether to publish the CLI bundle, the IntelliJ plugin, or both.
 5. The workflow checks out the tip of `knime`, provisions an Eclipse SDK (see below), runs
-   `./gradlew check :pde-cli:distZip :intellij:buildPlugin -PpluginVersion=<calculated version>`
+   `./gradlew check :pde-cli:distZip :pde-runtime:runtimeDist :intellij:buildPlugin -PpluginVersion=<calculated version>`
    (authenticating against GitHub Packages with the workflow token), and produces
-   the ZIP artifacts under `apps/pde-launch/build/distributions/` and `intellij/build/distributions/`.
+   the ZIP artifacts under `apps/pde-launch/build/distributions/`,
+   `tools/pde-runtime/build/distributions/` and `intellij/build/distributions/`.
 6. For each selected product the workflow creates a tag (`cli/vX.Y.Z` or
    `ij/vX.Y.Z`) pointing at the triggering commit, creates a GitHub release, and
-   uploads the corresponding ZIP asset along with the generated release notes. The CLI release has
-   one asset, `pde-X.Y.Z.zip`: the runtime of the optional commands is not a release asset, since
-   `pde runtimes install` assembles it from Eclipse's p2 repository and the app bundle in that zip.
+   uploads the corresponding ZIP asset along with the generated release notes. The CLI release
+   gets three assets: `pde-X.Y.Z.zip`, `pde-runtime-X.Y.Z.zip` and `pde-runtime-X.Y.Z.zip.sha256`.
+   `pde runtimes install` downloads the last two from
+   `https://github.com/<repository>/releases/download/cli/vX.Y.Z/`, so their names must not change.
+   `<repository>` is stamped into the CLI at build time: the workflow passes
+   `-PpdeReleaseRepository=${{ github.repository }}`; builds without the property use
+   `knime-sandbox/pde`. `PDE_RUNTIMES_BASE_URL` overrides the whole download base at run time.
 7. After the workflow succeeds, confirm the release pages contain the correct
-   artifacts. Use `gh release view <tag> --repo xnhp/pde --json assets --jq '.assets | length'`
+   artifacts, and optionally run `PDE_SMOKE_DOWNLOAD=1 scripts/release-smoke-test.sh` to check the
+   download path against the published release. Use `gh release view <tag> --repo xnhp/pde --json assets --jq '.assets | length'`
    if you want to script the verification.
 
 Notes:
@@ -269,12 +262,10 @@ Two levels of provisioning:
   `p2.director` runs and the pinned bundle cache (see `EclipseP2Tasks.kt`), and nothing under
   `src/test` loads them.
 - **`build.yml` and `release.yml`** additionally populate the pinned bundle cache
-  (`pinned-bundles: 'true'`) and never pass `-PskipEclipseRuntimes`, because the CLI zip ships the
-  target installer runtime. The release job also runs `verifyTargetInstallerLauncherInDist` and
-  `verifyPdeRuntimeAppBundleInDist`, so a distribution missing the target installer or the runtime's
-  app bundle fails the build instead of being published. Without `-PskipEclipseRuntimes`, `check`
-  also runs `PdeRuntimeP2InstallTest`, which installs a runtime with the real p2 installer from p2
-  repositories the test writes itself; `ci.yml` skips it.
+  (`pinned-bundles: 'true'`) and never pass `-PskipEclipseRuntimes`, because the shipped artifacts
+  are those runtimes: the target installer inside the CLI zip, and the shared pde runtime as an
+  asset of its own. The release job also runs `verifyTargetInstallerLauncherInDist` so a
+  distribution missing the target installer fails the build instead of being published.
 
 `-PskipEclipseRuntimes=true` is equally useful locally for compiling and testing on a machine with
 no Eclipse SDK. Never use it to produce something you intend to ship.
