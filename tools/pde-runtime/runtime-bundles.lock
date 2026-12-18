@@ -33,6 +33,7 @@ org.eclipse.equinox.app_1.7.200.v20240722-2103.jar
 org.eclipse.equinox.common_3.19.200.v20241004-0654.jar
 org.eclipse.equinox.frameworkadmin.equinox_1.3.200.v20240321-1450.jar
 org.eclipse.equinox.frameworkadmin_2.3.200.v20240321-1450.jar
+org.eclipse.equinox.launcher_1.6.900.v20240613-2009.jar
 org.eclipse.equinox.p2.artifact.repository_1.5.500.v20240918-1902.jar
 org.eclipse.equinox.p2.core_2.12.200.v20240918-1902.jar
 org.eclipse.equinox.p2.director_2.6.500.v20240918-1902.jar
