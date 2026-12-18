@@ -22,6 +22,19 @@ class IjInitTest {
     val workspace = Files.readString(targetDir.resolve(".idea/workspace.xml"))
     assertTrue(workspace.contains("ProjectViewState"))
 
+    val vcs = Files.readString(targetDir.resolve(".idea/vcs.xml"))
+    assertTrue(!vcs.contains("<mapping"))
+
+    val eclipsePartial = Files.readString(targetDir.resolve(".idea/eclipse-partial.xml"))
+    assertTrue(eclipsePartial.contains("location=\"\$PROJECT_DIR\$/../.target/p2/"))
+    assertTrue(!eclipsePartial.contains("launcherJar"))
+
+    listOf(workspace, vcs, eclipsePartial).forEach { contents ->
+      assertTrue(!contents.contains("\$USER_HOME\$"))
+      assertTrue(!contents.contains("/home/"))
+      assertTrue(!contents.contains("accountId"))
+    }
+
     val module = Files.readString(targetDir.resolve("ij-project.iml"))
     assertTrue(module.contains("excludeFolder"))
   }
@@ -100,6 +113,7 @@ class IjInitTest {
     val eclipsePartial = Files.readString(issueDir.resolve("ij-project/.idea/eclipse-partial.xml"))
     val expected = "\$PROJECT_DIR\$/../.target/p2/org.eclipse.equinox.p2.engine/profileRegistry/profile.profile"
     assertTrue(eclipsePartial.contains("location=\"${expected}\""))
+    assertTrue(!eclipsePartial.contains("launcherJar"))
   }
 
   @Test
@@ -203,6 +217,8 @@ class IjInitTest {
     val formatter = Files.readString(projectDir.resolve(".idea/eclipseCodeFormatter.xml"))
     assertTrue(formatter.contains("pathToConfigFileJava\" value=\"\$PROJECT_DIR\$/../../org.eclipse.jdt.core.prefs\""))
     assertTrue(!formatter.contains("\\\""))
+
+    assertEquals(2, Regex("launcherJar=").findAll(eclipsePartial).count())
 
     val vcs = Files.readString(projectDir.resolve(".idea/vcs.xml"))
     assertTrue(!vcs.contains("directory=\"\$PROJECT_DIR\$\""))

@@ -9,9 +9,9 @@ This projects provides a CLI to facilitate the basic steps for working on PDE pr
 Basic configuration is put into `pde.yaml`:
 ```
 target:
-  definition: /home/ben/Desktop/ap-dev-setup/target/KNIME-AP-internal.target
+  definition: ../target/KNIME-AP.target
   # installer is optional when using the packaged pde distribution
-  bundlePool: /home/ben/Desktop/issues/bundle-pool/
+  bundlePool: ../bundle-pool/
   # optional: force already-installed target/workspace bundles onto compile/run/test classpaths
   extraBundles:
     - org.example.some.bundle
@@ -143,8 +143,14 @@ This repository contains:
 
 ## Build
 
-- Build everything: `./gradlew build`
-- Run unit tests: `./gradlew check`
+The build needs an extracted Eclipse SDK: the target installer compiles against the jars in its
+`plugins/`, and the Equinox runtimes are provisioned from it. Pass its path as a Gradle property,
+`-PeclipseSdk=/path/to/eclipse-sdk`, or set `eclipseSdk=/path/to/eclipse-sdk` once in
+`~/.gradle/gradle.properties`. The SDK version has to match the one CI uses (see
+[How CI gets an Eclipse SDK](#how-ci-gets-an-eclipse-sdk)).
+
+- Build everything: `./gradlew build -PeclipseSdk=/path/to/eclipse-sdk`
+- Run unit tests as CI does: `./gradlew check -PeclipseSdk=/path/to/eclipse-sdk -PskipEclipseRuntimes=true`
 - Run a single `pde-cli` test: `./gradlew :pde-cli:test --tests cn.varsa.pde.launch.JdtlsInitTest`
 
 ## Missing prerequisites
@@ -183,13 +189,11 @@ runtime because Eclipse p2 provisioning requires OSGi services.
 
 - Build the launcher jar: `./gradlew :target-installer:targetInstallerLauncherJar`
   - Root helper task: `./gradlew buildTargetInstallerLauncher`
-  - Optional Gradle properties:
-    - `-PeclipseSdk=/path/to/eclipse-sdk` provisions the runtime from a local
-      Eclipse SDK
+  - Gradle properties:
+    - `-PeclipseSdk=/path/to/eclipse-sdk` (required, see [Build](#build)) provisions the runtime
+      from a local Eclipse SDK
     - `-Pp2Repositories=https://download.eclipse.org/releases/2024-12` adds p2
-      repositories for SDK-based runtime provisioning
-  - `gradle.properties` provides local defaults for `eclipseSdk` and
-    `p2Repositories`; override them with `-P...` when needed.
+      repositories for SDK-based runtime provisioning; `gradle.properties` sets this default
   - Output: `tools/target-installer/build/libs/target-installer-launcher.jar`
 - The `pde` distribution includes this launcher jar under `lib/`, so
   `target.installer` can be omitted when running from the packaged CLI. Set
@@ -217,8 +221,8 @@ Releases are produced via the **Release** GitHub Actions workflow:
 2. Review `build/release/notes.md` and the generated `CHANGELOG.md` entry. Commit the changelog update
    alongside your release preparation changes.
 3. Run the release smoke test on the commit you are about to release:
-   `scripts/release-smoke-test.sh` (add `-PeclipseSdk=...` if `gradle.properties` doesn't point at
-   your SDK). It builds the distribution and the runtime archive and, with an empty runtime cache,
+   `scripts/release-smoke-test.sh` (add `-PeclipseSdk=...` unless `~/.gradle/gradle.properties` sets
+   `eclipseSdk`). It builds the distribution and the runtime archive and, with an empty runtime cache,
    checks that the optional commands fail with the `pde runtimes install` hint and the core commands
    (`target install`, `fetch-jars`, `compile`, `run`, `test`) work on a fixture project
    (`scripts/release-smoke/fixture`); then installs the runtime with `pde runtimes install` from
@@ -251,10 +255,9 @@ Notes:
 
 ### How CI gets an Eclipse SDK
 
-`eclipseSdk` in `gradle.properties` points at a local developer install, which does not exist on a
-GitHub runner. All three workflows therefore provision one through the composite action in
-`.github/actions/setup-eclipse-sdk`, which downloads the Eclipse SDK and caches it, and pass its
-path via `-PeclipseSdk`. The SDK version pinned there **must** match the version
+A GitHub runner has no Eclipse SDK. All three workflows therefore provision one through the
+composite action in `.github/actions/setup-eclipse-sdk`, which downloads the Eclipse SDK and caches
+it, and pass its path via `-PeclipseSdk`. The SDK version pinned there **must** match the version
 `tools/*/runtime-bundles.lock` was generated against; the action regenerates the lockfiles and
 fails the build if they come back changed, which is the signal that the two have drifted apart.
 

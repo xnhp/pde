@@ -49,9 +49,9 @@ class PDETargetRunConfiguration(project: Project, factory: ConfigurationFactory,
     private const val JUNIT5_RUNTIME_BUNDLE_NAME = "org.eclipse.jdt.junit5.runtime"
   }
 
-  var product: String? = "com.teamcenter.rac.aifrcp.product"
-  var application: String? = "com.teamcenter.rac.aifrcp.application"
-  var splashBundlePath: String = "org.knime.product"
+  var product: String? = ""
+  var application: String? = ""
+  var splashBundlePath: String = ""
   var dataDirectory: String = File(
     compiler?.compilerOutputPointer?.presentableUrl ?: project.presentableUrl, "pde-runtime"
   ).absolutePath
@@ -233,7 +233,7 @@ class PDETargetRunConfiguration(project: Project, factory: ConfigurationFactory,
   }
 
   private fun findPluginConfigurations(): Map<String, Int> {
-    val productId = product ?: return emptyMap()
+    val productId = product?.takeIf { it.isNotBlank() } ?: return emptyMap()
     productFiles.forEach { path ->
       val parsed = ProductConfigurationParser.parseAutoStartPlugins(path, productId)
       if (parsed != null) return parsed

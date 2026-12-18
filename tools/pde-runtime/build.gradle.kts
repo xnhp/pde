@@ -30,7 +30,7 @@ val appLibs by configurations.creating
 
 // DirectApiAnalyzerHarness compiles against org.eclipse.pde.api.tools' internal (non-exported)
 // packages, so an independently-versioned Maven coordinate here can silently drift from whatever
-// version the runtime actually loads (see EX-106 follow-up: the NoSuchMethodError this caused).
+// version the runtime actually loads (this once caused a NoSuchMethodError).
 // Source the compile-time jar from the same pinned bundle set this runtime is materialized from
 // (see pinnedRuntimeBundleJar() in buildSrc), so a runtime-bundles.lock bump can't leave this on a
 // different version.

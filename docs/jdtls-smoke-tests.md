@@ -11,6 +11,14 @@ JDTLS_REAL_WORKSPACE=1 ./gradlew :pde-cli:test --tests cn.varsa.pde.launch.Jdtls
 ./gradlew :pde-cli:test --tests cn.varsa.pde.launch.JdtlsSmokeTest -Djdtls.real.workspace=true
 ```
 
+`JdtlsSmokeTest` runs only with `JDTLS_SMOKE=true`. Its tests that need local files read their
+locations from environment variables and are skipped when these are unset:
+
+- `JDTLS_ROOT`: a knime-gateway checkout.
+- `JDTLS_SERVER_CLIENT_ROOT`: a knime-server-client checkout.
+- `JDTLS_BUNDLE_POOL`: a bundle pool whose `plugins/` contains
+  `org.osgi.util.function_1.2.0.202109301733.jar` and its source bundle.
+
 ## Issue-workspace import smoke test
 
 The issue-workspace import smoke test is split into its own class and has its own

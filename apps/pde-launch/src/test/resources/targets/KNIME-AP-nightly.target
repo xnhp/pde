@@ -58,11 +58,6 @@
 <unit id="com.knime.enterprise.client.rest" version="0.0.0"/>
 
 
-  <!-- # - path: /home/ben/Desktop/ij-launch-test/workspace/org.knime.ext.weka_3.7 -->
-  <!-- # - path: /home/ben/Desktop/ij-launch-test/workspace/org.knime.core.streaming -->
-  <!-- # - path: /home/ben/Desktop/ij-launch-test/workspace/org.knime.base.views -->
-  <!-- # - path: /home/ben/Desktop/ij-launch-test/workspace/org.knime.scripting.editor -->
-
 <unit id="org.knime.features.ext.weka_3.7.feature.group" version="0.0.0"/>
 <unit id="org.knime.features.core.streaming.feature.group" version="0.0.0"/>
 <unit id="org.knime.features.base.views.feature.group" version="0.0.0"/>
@@ -75,8 +70,7 @@
 <unit id="org.knime.testing" version="0.0.0"/>
 <unit id="org.knime.core.ui.testing" version="0.0.0"/>
 
-<repository location="https://jenkins.devops.knime.com/p2-browse/knime/composites/master"/>
-<!-- <repository location="https://jenkins.knime.com/p2-browse/knime/composites/master"/> -->
+<repository location="https://update.knime.com/analytics-platform/nightly"/>
 </location>
 
 </locations>
