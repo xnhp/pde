@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Release smoke test: the pde distribution and the shared pde runtime, end to end, on a fixture
-# project. Opt-in and slow (downloads a small target platform on the first run); not part of
+# project. Opt-in and slow (downloads a small target platform on the first run and the runtime
+# from download.eclipse.org on every run); not part of
 # `./gradlew check`. Run it before each release, see "Release" in README.md.
 #
 # Usage: scripts/release-smoke-test.sh [extra Gradle arguments, e.g. -PeclipseSdk=/opt/eclipse]
@@ -9,8 +10,8 @@
 #   PDE_SMOKE_WORK         work directory (default: a new temp directory; kept for inspection)
 #   PDE_SMOKE_BUNDLE_POOL  bundle pool shared by runs (default: ~/.cache/pde/smoke-bundle-pool)
 #   PDE_SMOKE_SKIP_BUILD=1 use the existing build outputs instead of running Gradle
-#   PDE_SMOKE_DOWNLOAD=1   also run `pde runtimes install` without --from (step 5), which needs a
-#                          published release of this exact version
+#   PDE_SMOKE_REPOSITORY   p2 repository for `pde runtimes install` (default: the CLI's own default,
+#                          https://download.eclipse.org/releases/2024-12)
 set -uo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
@@ -83,7 +84,7 @@ ARCHIVE=$REPO/tools/pde-runtime/build/distributions/pde-runtime-$VERSION.zip
 echo "  pde $VERSION: $PDE"
 echo "  runtime archive: $ARCHIVE ($(du -h "$ARCHIVE" | cut -f1))"
 echo "  work directory: $WORK"
-[[ -f $ARCHIVE && -f $ARCHIVE.sha256 ]] || { echo "Runtime archive or its sha256 is missing"; exit 1; }
+[[ -f $ARCHIVE ]] || { echo "Runtime archive is missing"; exit 1; }
 
 # An empty runtime cache of its own; the user's ~/.cache/pde/runtimes is not touched.
 export PDE_RUNTIMES_DIR=$WORK/runtimes
@@ -108,30 +109,43 @@ run "run (application prints its marker)" 0 'SMOKE-APP: Hello, pde' "$PDE" run
 run "test (JUnit plug-in test passes)" 0 'failed=0' "$PDE" test
 check "core commands left the runtime cache empty" test ! -e "$PDE_RUNTIMES_DIR/$VERSION"
 
-step "3. Install the runtime from the archive"
+# optional_commands: every optional command on the fixture project, with the runtime installed. None may
+# print a stack trace. Restores the test bundle's unformatted sources first, so it can run more than once.
+optional_commands() {
+  cp -r "$REPO/scripts/release-smoke/fixture/smoke.bundle.tests/." "$PROJECT/smoke.bundle.tests/"
+  rm -rf "$PROJECT/.api-baseline"
+  forbid_stack=1
+  run "jdt-workspace init" 0 'Workspace setup complete' "$PDE" jdt-workspace init
+  run "jdt-workspace build" 0 '' "$PDE" jdt-workspace build
+  run "api-baseline check" any 'report|API|analy' "$PDE" api-baseline check --baseline-root "$PROJECT/.target/install"
+  check "api-baseline check wrote a report" test -n "$(find "$PROJECT/.api-baseline" -name '*.json' -path '*report*' 2>/dev/null | head -n 1)"
+  run "format check finds unformatted code" 1 'Formatting changes needed' "$PDE" format check --profile formatter.prefs smoke.bundle.tests
+  run "format fix" 0 '' "$PDE" format fix --profile formatter.prefs smoke.bundle.tests
+  run "format check after fix" 0 '' "$PDE" format check --profile formatter.prefs smoke.bundle.tests
+  run "lsp init" 0 'Generated .project/.classpath' "$PDE" lsp init
+  check "lsp init wrote smoke.bundle/.classpath" test -f "$PROJECT/smoke.bundle/.classpath"
+  forbid_stack=0
+}
+
+step "3. Install the runtime from Eclipse's p2 repository"
+repository_args=()
+[[ -n ${PDE_SMOKE_REPOSITORY:-} ]] && repository_args=(--repository "$PDE_SMOKE_REPOSITORY")
+started=$(date +%s)
+run "runtimes install" 0 "Installed pde runtime $VERSION" "$PDE" runtimes install "${repository_args[@]}"
+echo "  took $(($(date +%s) - started)) s"
+run "runtimes status" 0 'runtime: +installed' "$PDE" runtimes status
+run "runtimes install again is a no-op" 0 'already installed' "$PDE" runtimes install "${repository_args[@]}"
+
+step "4. Optional commands on the fixture project, runtime from the p2 repository"
+optional_commands
+
+step "5. Remove the runtime, install it from the archive (--from), run the optional commands again"
+run "runtimes remove" 0 "Removed pde runtime $VERSION" "$PDE" runtimes remove
+run "runtimes status after remove" 1 'not installed' "$PDE" runtimes status
+run "format needs the runtime again" 2 "$hint" "$PDE" format check --profile formatter.prefs smoke.bundle
 run "runtimes install --from" 0 "Installed pde runtime $VERSION" "$PDE" runtimes install --from "$ARCHIVE"
 run "runtimes status" 0 'runtime: +installed' "$PDE" runtimes status
-
-step "4. Optional commands on the fixture project (none may print a stack trace)"
-forbid_stack=1
-run "jdt-workspace init" 0 'Workspace setup complete' "$PDE" jdt-workspace init
-run "jdt-workspace build" 0 '' "$PDE" jdt-workspace build
-run "api-baseline check" any 'report|API|analy' "$PDE" api-baseline check --baseline-root "$PROJECT/.target/install"
-check "api-baseline check wrote a report" test -n "$(find "$PROJECT/.api-baseline" -name '*.json' -path '*report*' 2>/dev/null | head -n 1)"
-run "format check finds unformatted code" 1 'Formatting changes needed' "$PDE" format check --profile formatter.prefs smoke.bundle.tests
-run "format fix" 0 '' "$PDE" format fix --profile formatter.prefs smoke.bundle.tests
-run "format check after fix" 0 '' "$PDE" format check --profile formatter.prefs smoke.bundle.tests
-run "lsp init" 0 'Generated .project/.classpath' "$PDE" lsp init
-check "lsp init wrote smoke.bundle/.classpath" test -f "$PROJECT/smoke.bundle/.classpath"
-
-forbid_stack=0
-
-if [[ ${PDE_SMOKE_DOWNLOAD:-} == 1 ]]; then
-  step "5. Download path: pde runtimes install from the published release"
-  PDE_RUNTIMES_DIR=$WORK/runtimes-download run "runtimes install (download)" 0 "Installed pde runtime $VERSION" "$PDE" runtimes install
-else
-  step "5. Download path: skipped (set PDE_SMOKE_DOWNLOAD=1 once the release of $VERSION is published)"
-fi
+optional_commands
 
 printf '\n%s passed, %s failed. Logs: %s\n' "$passed" "$failed" "$LOGS"
 if [[ $failed -gt 0 ]]; then

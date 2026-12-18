@@ -207,13 +207,15 @@ fun Project.pinnedRuntimeBundleJar(
  * p2.director. This is the FAST default path used by `assemble`/`installDist` (see
  * [registerMaterializeRuntime] for why this exists and [registerRegeneratePinnedRuntimeBundles]
  * for how the pinned set is (re)computed).
+ *
+ * [launcherJar] is copied in as well; pass null when the lock file pins the Equinox launcher itself.
  */
 fun Project.registerPinnedRuntimeMaterialize(
   taskName: String,
   lockFile: Provider<RegularFile>,
   cacheDir: Provider<Directory>,
   appBundlePluginsDir: Provider<Directory>,
-  launcherJar: Provider<File>,
+  launcherJar: Provider<File>?,
   destinationDir: Provider<Directory>
 ): TaskProvider<Task> = tasks.register(taskName) {
   description = "Materialize an Equinox runtime from the pinned bundle set (fast path)"
@@ -252,8 +254,7 @@ fun Project.registerPinnedRuntimeMaterialize(
       f.copyRecursively(pluginsDir.resolve(f.name), overwrite = true)
     }
 
-    val launcher = launcherJar.get()
-    launcher.copyTo(pluginsDir.resolve(launcher.name), overwrite = true)
+    launcherJar?.get()?.let { launcher -> launcher.copyTo(pluginsDir.resolve(launcher.name), overwrite = true) }
   }
 }
 

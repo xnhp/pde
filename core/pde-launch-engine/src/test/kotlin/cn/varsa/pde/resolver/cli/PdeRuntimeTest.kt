@@ -1,17 +1,13 @@
 package cn.varsa.pde.resolver.cli
 
-import com.sun.net.httpserver.HttpServer
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
-import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.jar.Attributes
-import java.util.jar.JarOutputStream
-import java.util.jar.Manifest
+import java.nio.file.Paths
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.test.assertContains
@@ -26,28 +22,142 @@ import kotlin.test.assertTrue
 class PdeRuntimeTest {
   @Rule @JvmField val tmp = TemporaryFolder()
 
-  private fun runtime(version: String = "1.2.3", baseUrl: String = PdeRuntime.releaseBaseUrl(PdeRuntime.DEFAULT_RELEASE_REPOSITORY)) =
-    PdeRuntime(tmp.root.toPath().resolve("runtimes"), version, baseUrl)
+  private val appBundle: Path by lazy { writeAppBundle(tmp.root.toPath().resolve("lib/pde-runtime/cn.varsa.pde-1.0.0.jar")) }
+
+  private fun runtime(
+    version: String = "1.2.3",
+    pins: List<PinnedBundle> = PINS,
+    app: Path? = appBundle,
+    installer: PdeRuntime.P2Installer = PdeRuntime.P2Installer { _, _ -> error("no p2 installer in this test") }
+  ) = PdeRuntime(tmp.root.toPath().resolve("runtimes"), version, pins, app, installer)
+
+  /** A runtime archive as runtimeDist builds it: [pins] in plugins/, the app bundle, pde-runtime.properties. */
+  private fun archive(
+    name: String = "pde-runtime-1.2.3.zip",
+    pins: List<PinnedBundle> = PINS,
+    app: Path? = appBundle,
+    extra: List<String> = emptyList(),
+    lazy: Set<String> = emptySet()
+  ): Path {
+    val archive = tmp.root.toPath().resolve(name)
+    ZipOutputStream(Files.newOutputStream(archive)).use { zip ->
+      zip.putNextEntry(ZipEntry(PdeRuntime.PROPERTIES_FILE))
+      zip.write("version=1.2.3\n".toByteArray())
+      zip.closeEntry()
+      zip.putNextEntry(ZipEntry("plugins/"))
+      zip.closeEntry()
+      (pins.map { it.fileName } + extra).forEach { fileName ->
+        val pin = PinnedBundle(fileName)
+        zip.putNextEntry(ZipEntry("plugins/${pin.bsn}_${pin.version}.jar"))
+        zip.write(LocalP2Repository.bundleJar(pin.bsn, pin.version, lazy = pin.bsn in lazy))
+        zip.closeEntry()
+      }
+      if (app != null) {
+        zip.putNextEntry(ZipEntry("plugins/${app.fileName}"))
+        zip.write(Files.readAllBytes(app))
+        zip.closeEntry()
+      }
+    }
+    return archive
+  }
+
+  /** A p2 installer stand-in: checks the target definition and puts [served] into the bundle pool. */
+  private fun fakeInstaller(served: List<PinnedBundle>, exit: Int = 0, seen: MutableList<String> = mutableListOf()) =
+    PdeRuntime.P2Installer { request, log ->
+      seen += Files.readString(request.targetDefinition)
+      log("installing ${served.size} units")
+      val plugins = Files.createDirectories(request.bundlePool.resolve("plugins"))
+      served.forEach { Files.write(plugins.resolve(it.fileName), LocalP2Repository.bundleJar(it.bsn, it.version)) }
+      exit
+    }
 
   @Test
   fun `nothing is installed in an empty root`() {
     val runtime = runtime()
     assertNull(runtime.installed())
+    assertNull(runtime.invalidReason())
     assertEquals(emptyList(), runtime.installedVersions())
     assertEquals(tmp.root.toPath().resolve("runtimes").resolve("1.2.3"), runtime.installDir)
   }
 
   @Test
+  fun `install from the repository installs the pins with the p2 installer and adds the app bundle`() {
+    val seen = mutableListOf<String>()
+    val runtime = runtime(installer = fakeInstaller(PINS + PinnedBundle("not.pinned_1.0.0.jar"), seen = seen))
+    val log = mutableListOf<String>()
+
+    val installed = runtime.installFromRepository("https://mirror.example/eclipse/2024-12") { log += it }
+
+    assertEquals(runtime.installDir, installed.dir)
+    assertEquals(installed, runtime.installed())
+    val names = Files.list(installed.plugins).use { s -> s.map { it.fileName.toString() }.sorted().toList() }
+    assertEquals((PINS.map { it.fileName } + appBundle.fileName.toString()).sorted(), names)
+    assertEquals(PdeRuntime.sha256(appBundle), PdeRuntime.sha256(installed.plugins.resolve(appBundle.fileName)))
+    val target = seen.single()
+    assertContains(target, """<repository location="https://mirror.example/eclipse/2024-12"/>""")
+    PINS.forEach { assertContains(target, """<unit id="${it.bsn}" version="${it.version}"/>""") }
+    assertEquals(listOf("installing 4 units"), log)
+    val properties = Files.readString(installed.dir.resolve(PdeRuntime.PROPERTIES_FILE))
+    assertContains(properties, "version=1.2.3")
+    assertContains(properties, "repository=https://mirror.example/eclipse/2024-12")
+    // The p2 work area and the staging directory are gone.
+    assertEquals(listOf("1.2.3"), Files.list(runtime.root).use { s -> s.map { it.fileName.toString() }.toList() })
+  }
+
+  @Test
+  fun `a failing p2 installer names the repository and leaves nothing installed`() {
+    val runtime = runtime(installer = fakeInstaller(emptyList(), exit = 2))
+
+    val error = assertFailsWith<PdeRuntimeInstallException> { runtime.installFromRepository("https://unreachable.example/p2") }
+
+    assertContains(error.message!!, "https://unreachable.example/p2")
+    assertContains(error.message!!, "could not be loaded")
+    assertContains(error.message!!, "--repository")
+    assertNull(runtime.installed())
+    assertEquals(emptyList<String>(), Files.list(runtime.root).use { s -> s.map { it.fileName.toString() }.toList() })
+  }
+
+  @Test
+  fun `bundles missing from the repository are named with the repository`() {
+    val runtime = runtime(installer = fakeInstaller(PINS.drop(1), exit = 3))
+    val error = assertFailsWith<PdeRuntimeInstallException> { runtime.installFromRepository("https://mirror.example/p2") }
+    assertContains(error.message!!, "https://mirror.example/p2")
+    assertContains(error.message!!, "missing")
+  }
+
+  @Test
+  fun `a pinned bundle the installer did not install is named`() {
+    val runtime = runtime(installer = fakeInstaller(PINS.drop(1)))
+    val error = assertFailsWith<PdeRuntimeInstallException> { runtime.installFromRepository("https://mirror.example/p2") }
+    assertContains(error.message!!, PINS.first().fileName)
+    assertContains(error.message!!, "https://mirror.example/p2")
+    assertNull(runtime.installed())
+  }
+
+  @Test
+  fun `a pde without its app bundle cannot install from the repository`() {
+    val error = assertFailsWith<PdeRuntimeInstallException> { runtime(app = null).installFromRepository() }
+    assertContains(error.message!!, "--from")
+  }
+
+  @Test
+  fun `a local directory is taken as a file repository`() {
+    val dir = tmp.newFolder("mirror").toPath()
+    assertEquals(dir.toUri(), PdeRuntime.toRepositoryUri(dir.toString()))
+    assertEquals("https://download.eclipse.org/releases/2024-12", PdeRuntime.toRepositoryUri(PdeRuntime.DEFAULT_REPOSITORY).toString())
+  }
+
+  @Test
   fun `install from a local archive puts the runtime under the CLI version`() {
     val runtime = runtime()
-    val archive = writeFakeRuntimeArchive(tmp.root.toPath().resolve("pde-runtime-1.2.3.zip"), "1.2.3")
 
-    val installed = runtime.installFromArchive(archive)
+    val installed = runtime.installFromArchive(archive())
 
     assertEquals(runtime.installDir, installed.dir)
     assertEquals("1.2.3", installed.version)
     assertEquals(installed, runtime.installed())
     assertEquals(listOf("1.2.3"), runtime.installedVersions())
+    assertContains(Files.readString(installed.dir.resolve(PdeRuntime.PROPERTIES_FILE)), "archive=")
     // No staging directories are left behind.
     assertEquals(listOf("1.2.3"), Files.list(runtime.root).use { s -> s.map { it.fileName.toString() }.toList() })
   }
@@ -55,81 +165,73 @@ class PdeRuntimeTest {
   @Test
   fun `install replaces an existing install of the same version`() {
     val runtime = runtime()
-    val archive = writeFakeRuntimeArchive(tmp.root.toPath().resolve("a.zip"), "1.2.3")
-    runtime.installFromArchive(archive)
-    val stale = runtime.installDir.resolve("plugins").resolve("stale.jar")
+    runtime.installFromArchive(archive())
+    val stale = runtime.installDir.resolve("stale.txt")
     Files.writeString(stale, "x")
 
-    runtime.installFromArchive(archive)
+    runtime.installFromArchive(archive())
 
     assertFalse(Files.exists(stale))
     assertNotNull(runtime.installed())
   }
 
   @Test
-  fun `archive of another version is refused`() {
+  fun `archive missing a pinned bundle is refused`() {
     val runtime = runtime()
-    val archive = writeFakeRuntimeArchive(tmp.root.toPath().resolve("pde-runtime-9.9.9.zip"), "9.9.9")
-
-    val error = assertFailsWith<PdeRuntimeInstallException> { runtime.installFromArchive(archive) }
-
-    assertContains(error.message!!, "9.9.9")
-    assertContains(error.message!!, "1.2.3")
-    assertNull(runtime.installed())
-  }
-
-  @Test
-  fun `sha256 mismatch against the sibling sha256 file is refused`() {
-    val runtime = runtime()
-    val archive = writeFakeRuntimeArchive(tmp.root.toPath().resolve("pde-runtime-1.2.3.zip"), "1.2.3")
-    Files.writeString(archive.resolveSibling("pde-runtime-1.2.3.zip.sha256"), "${"0".repeat(64)}  pde-runtime-1.2.3.zip\n")
-
-    val error = assertFailsWith<PdeRuntimeInstallException> { runtime.installFromArchive(archive) }
-
-    assertContains(error.message!!, "sha256 mismatch")
-    assertNull(runtime.installed())
-  }
-
-  @Test
-  fun `matching sibling sha256 file is accepted`() {
-    val runtime = runtime()
-    val archive = writeFakeRuntimeArchive(tmp.root.toPath().resolve("pde-runtime-1.2.3.zip"), "1.2.3")
-    Files.writeString(archive.resolveSibling("pde-runtime-1.2.3.zip.sha256"), "${PdeRuntime.sha256(archive)}  pde-runtime-1.2.3.zip\n")
-
-    assertNotNull(runtime.installFromArchive(archive))
-  }
-
-  @Test
-  fun `archive without runtime properties is refused`() {
-    val archive = tmp.root.toPath().resolve("not-a-runtime.zip")
-    ZipOutputStream(Files.newOutputStream(archive)).use { zip ->
-      zip.putNextEntry(ZipEntry("plugins/a.txt")); zip.write(1); zip.closeEntry()
-    }
-    val error = assertFailsWith<PdeRuntimeInstallException> { runtime().installFromArchive(archive) }
-    assertContains(error.message!!, PdeRuntime.PROPERTIES_FILE)
-  }
-
-  @Test
-  fun `archive without Equinox is refused and leaves nothing installed`() {
-    val runtime = runtime()
-    val archive = tmp.root.toPath().resolve("pde-runtime-1.2.3.zip")
-    ZipOutputStream(Files.newOutputStream(archive)).use { zip ->
-      zip.putNextEntry(ZipEntry(PdeRuntime.PROPERTIES_FILE)); zip.write("version=1.2.3\n".toByteArray()); zip.closeEntry()
-      zip.putNextEntry(ZipEntry("plugins/")); zip.closeEntry()
-    }
-    val error = assertFailsWith<PdeRuntimeInstallException> { runtime.installFromArchive(archive) }
-    assertContains(error.message!!, "org.eclipse.equinox.launcher")
+    val error = assertFailsWith<PdeRuntimeInstallException> { runtime.installFromArchive(archive(pins = PINS.drop(1))) }
+    assertContains(error.message!!, PINS.first().fileName)
     assertNull(runtime.installed())
     assertEquals(emptyList(), runtime.installedVersions())
   }
 
   @Test
+  fun `archive with a bundle that is not pinned is refused`() {
+    val error = assertFailsWith<PdeRuntimeInstallException> { runtime().installFromArchive(archive(extra = listOf("org.example.other_1.0.0.jar"))) }
+    assertContains(error.message!!, "org.example.other_1.0.0.jar")
+    assertContains(error.message!!, "not pinned")
+  }
+
+  @Test
+  fun `archive with the app bundle of another build is refused`() {
+    val other = writeAppBundle(tmp.root.toPath().resolve("other/cn.varsa.pde-1.0.0.jar"), marker = "another build")
+    val error = assertFailsWith<PdeRuntimeInstallException> { runtime().installFromArchive(archive(app = other)) }
+    assertContains(error.message!!, "another pde build")
+  }
+
+  @Test
+  fun `archive without an app bundle is refused`() {
+    val error = assertFailsWith<PdeRuntimeInstallException> { runtime().installFromArchive(archive(app = null)) }
+    assertContains(error.message!!, "no cn.varsa.pde app bundle")
+  }
+
+  @Test
+  fun `a file that is not a zip is refused`() {
+    val file = Files.writeString(tmp.root.toPath().resolve("runtime.zip"), "not a zip")
+    val error = assertFailsWith<PdeRuntimeInstallException> { runtime().installFromArchive(file) }
+    assertContains(error.message!!, "not a zip archive")
+  }
+
+  @Test
+  fun `a runtime of other pins or another app bundle is not used, and the message asks for a reinstall`() {
+    runtime().installFromArchive(archive())
+    val newerPins = runtime(pins = PINS.dropLast(1) + PinnedBundle("org.eclipse.equinox.simpleconfigurator_1.5.400.jar"))
+    val newerApp = runtime(app = writeAppBundle(tmp.root.toPath().resolve("new/cn.varsa.pde-1.0.0.jar"), marker = "new"))
+
+    listOf(newerPins, newerApp).forEach { runtime ->
+      assertNull(runtime.installed())
+      assertNotNull(runtime.invalidReason())
+      assertContains(PdeRuntime.missingMessage("pde format", runtime), "Run 'pde runtimes install --force' first.")
+    }
+    assertContains(newerPins.invalidReason()!!, "org.eclipse.equinox.simpleconfigurator_1.5.400.jar")
+    assertContains(newerApp.invalidReason()!!, "another pde build")
+  }
+
+  @Test
   fun `remove deletes this version only and removeAll deletes every version`() {
-    val root = tmp.root.toPath().resolve("runtimes")
-    val current = PdeRuntime(root, "1.2.3")
-    val other = PdeRuntime(root, "1.0.0")
-    current.installFromArchive(writeFakeRuntimeArchive(tmp.root.toPath().resolve("c.zip"), "1.2.3"))
-    other.installFromArchive(writeFakeRuntimeArchive(tmp.root.toPath().resolve("o.zip"), "1.0.0"))
+    val current = runtime("1.2.3")
+    val other = runtime("1.0.0")
+    current.installFromArchive(archive())
+    other.installFromArchive(archive())
 
     assertTrue(current.remove())
     assertFalse(current.remove())
@@ -139,85 +241,48 @@ class PdeRuntimeTest {
   }
 
   @Test
-  fun `asset url follows the cli release tag scheme`() {
-    val runtime = runtime(baseUrl = "https://example.org/releases/download/")
-    assertEquals("https://example.org/releases/download/cli/v1.2.3/pde-runtime-1.2.3.zip", runtime.assetUrl)
+  fun `the default repository is the one the pins were resolved from`() {
+    // p2Repositories in gradle.properties is what regeneratePinnedRuntimeBundles resolved runtime-bundles.lock against.
+    assertEquals(System.getProperty("pde.test.p2Repositories"), PdeRuntime.DEFAULT_REPOSITORY)
   }
 
   @Test
-  fun `default download source is the release repository stamped into the build`() {
-    // The test classpath carries the generated pde-release.properties. The build passes the repository
-    // it stamped (-PpdeReleaseRepository, else the default), so the release workflow's check passes
-    // from any repository.
-    val stamped = System.getProperty("pde.test.releaseRepository")
-    assertEquals(stamped, PdeRuntime.releaseRepository())
-    assertEquals("knime-sandbox/pde", PdeRuntime.DEFAULT_RELEASE_REPOSITORY)
-    assertEquals(
-      "https://github.com/$stamped/releases/download/cli/v1.2.3/pde-runtime-1.2.3.zip",
-      PdeRuntime(tmp.root.toPath(), "1.2.3").assetUrl
-    )
-    assertEquals("https://github.com/acme/pde-fork/releases/download", PdeRuntime.releaseBaseUrl("acme/pde-fork"))
-  }
-
-  @Test
-  fun `base url override replaces the stamped repository`() {
-    val saved = System.getProperty(PdeRuntime.BASE_URL_PROPERTY)
+  fun `the repository can be overridden by a system property`() {
+    val saved = System.getProperty(PdeRuntime.REPOSITORY_PROPERTY)
     try {
-      System.setProperty(PdeRuntime.BASE_URL_PROPERTY, "http://mirror.example/dl")
-      assertEquals("http://mirror.example/dl/cli/v${PdeRuntime.cliVersion()}/pde-runtime-${PdeRuntime.cliVersion()}.zip", PdeRuntime.current().assetUrl)
+      System.setProperty(PdeRuntime.REPOSITORY_PROPERTY, "https://mirror.example/2024-12")
+      assertEquals("https://mirror.example/2024-12", PdeRuntime.configuredRepository())
+      System.clearProperty(PdeRuntime.REPOSITORY_PROPERTY)
+      if (System.getenv(PdeRuntime.REPOSITORY_ENV) == null) assertEquals(PdeRuntime.DEFAULT_REPOSITORY, PdeRuntime.configuredRepository())
     } finally {
-      if (saved == null) System.clearProperty(PdeRuntime.BASE_URL_PROPERTY) else System.setProperty(PdeRuntime.BASE_URL_PROPERTY, saved)
+      if (saved == null) System.clearProperty(PdeRuntime.REPOSITORY_PROPERTY) else System.setProperty(PdeRuntime.REPOSITORY_PROPERTY, saved)
     }
   }
 
   @Test
-  fun `install from release downloads the asset and checks its sha256`() {
-    val archive = writeFakeRuntimeArchive(tmp.root.toPath().resolve("served.zip"), "1.2.3")
-    withServer(mapOf(
-      "/cli/v1.2.3/pde-runtime-1.2.3.zip" to Files.readAllBytes(archive),
-      "/cli/v1.2.3/pde-runtime-1.2.3.zip.sha256" to "${PdeRuntime.sha256(archive)}  pde-runtime-1.2.3.zip\n".toByteArray()
-    )) { baseUrl ->
-      val runtime = runtime(baseUrl = baseUrl)
-      val installed = runtime.installFromRelease()
-      assertEquals(runtime.installDir, installed.dir)
-      // The download is not left in the runtimes root.
-      assertEquals(listOf("1.2.3"), Files.list(runtime.root).use { s -> s.map { it.fileName.toString() }.toList() })
-    }
+  fun `the CLI ships the pins of tools pde-runtime runtime-bundles lock`() {
+    val lock = Paths.get(System.getProperty("pde.test.runtimeBundlesLock"))
+    assertEquals(PdeRuntime.parsePins(Files.readString(lock)), PdeRuntime.bundledPins())
+    assertTrue(PdeRuntime.bundledPins().any { it.bsn == "org.eclipse.equinox.launcher" }, "the launcher is pinned")
+    assertTrue(PdeRuntime.bundledPins().none { it.bsn == PdeRuntime.APP_BUNDLE_BSN }, "the app bundle is not pinned")
   }
 
   @Test
-  fun `install from release refuses a download with the wrong sha256`() {
-    val archive = writeFakeRuntimeArchive(tmp.root.toPath().resolve("served.zip"), "1.2.3")
-    withServer(mapOf(
-      "/cli/v1.2.3/pde-runtime-1.2.3.zip" to Files.readAllBytes(archive),
-      "/cli/v1.2.3/pde-runtime-1.2.3.zip.sha256" to "${"a".repeat(64)}  pde-runtime-1.2.3.zip\n".toByteArray()
-    )) { baseUrl ->
-      val runtime = runtime(baseUrl = baseUrl)
-      val error = assertFailsWith<PdeRuntimeInstallException> { runtime.installFromRelease() }
-      assertContains(error.message!!, "sha256 mismatch")
-      assertNull(runtime.installed())
-    }
-  }
-
-  @Test
-  fun `install from release reports a missing release`() {
-    withServer(emptyMap()) { baseUrl ->
-      val error = assertFailsWith<PdeRuntimeInstallException> { runtime(baseUrl = baseUrl).installFromRelease() }
-      assertContains(error.message!!, "HTTP 404")
-    }
-  }
-
-  @Test
-  fun `unversioned development build cannot install from a release`() {
-    val error = assertFailsWith<PdeRuntimeInstallException> { runtime(version = PdeRuntime.UNVERSIONED).installFromRelease() }
-    assertContains(error.message!!, "--from")
+  fun `pinned file names split into symbolic name and version`() {
+    val jar = PinnedBundle("org.eclipse.core.runtime_3.32.0.v20241003-0436.jar")
+    assertEquals("org.eclipse.core.runtime", jar.bsn)
+    assertEquals("3.32.0.v20241003-0436", jar.version)
+    val dir = PinnedBundle("com.sun.jna_5.15.0.v20240915-2000")
+    assertEquals("com.sun.jna", dir.bsn)
+    assertEquals("5.15.0.v20240915-2000", dir.version)
+    assertEquals(listOf(jar, dir), PdeRuntime.parsePins("# comment\n\n${jar.fileName}\n${dir.fileName}\n"))
   }
 
   @Test
   fun `missing message names the install command`() {
     val message = PdeRuntime.missingMessage("pde format", runtime())
-    assertContains(message, "pde format")
-    assertContains(message, "pde runtimes install")
+    assertContains(message, "'pde format'")
+    assertContains(message, "Run 'pde runtimes install' first.")
   }
 
   @Test
@@ -231,7 +296,7 @@ class PdeRuntimeTest {
   @Test
   fun `equinox launch configuration points into the shared runtime and is reused until cleaned`() {
     val runtime = runtime()
-    runtime.installFromArchive(writeFakeRuntimeArchive(tmp.root.toPath().resolve("r.zip"), "1.2.3"))
+    runtime.installFromArchive(archive())
     val outputRoot = tmp.newFolder("out").toPath()
     val legacy = outputRoot.resolve("runtime-jdt-build-runtime.zip").also { Files.createDirectories(it.resolve("plugins")) }
 
@@ -260,13 +325,9 @@ class PdeRuntimeTest {
 
   @Test
   fun `equinox launch configuration leaves lazy bundles to their activation policy`() {
-    val runtime = runtime()
-    runtime.installFromArchive(
-      writeFakeRuntimeArchive(
-        tmp.root.toPath().resolve("r.zip"), "1.2.3",
-        lazyBundles = listOf("org.eclipse.core.runtime" to "3.32.0", "org.eclipse.debug.core" to "3.22.0")
-      )
-    )
+    val lazyBundles = listOf("org.eclipse.core.runtime" to "3.32.0", "org.eclipse.debug.core" to "3.22.0")
+    val runtime = runtime(pins = PINS + lazyBundles.map { (bsn, version) -> PinnedBundle("${bsn}_$version.jar") })
+    runtime.installFromArchive(archive(lazy = lazyBundles.map { it.first }.toSet(), pins = runtime.pins))
     val config = assertNotNull(resolveInstalledEquinoxAppRuntime(tmp.newFolder("out").toPath(), JDT_BUILD_APPLICATION_ID, "b", pdeRuntime = runtime))
       .configurationDir
     val startMarks = Files.readAllLines(config.resolve("org.eclipse.equinox.simpleconfigurator/bundles.info"))
@@ -282,7 +343,7 @@ class PdeRuntimeTest {
   @Test
   fun `equinox launch configuration of an older layout is rewritten`() {
     val runtime = runtime()
-    runtime.installFromArchive(writeFakeRuntimeArchive(tmp.root.toPath().resolve("r.zip"), "1.2.3"))
+    runtime.installFromArchive(archive())
     val outputRoot = tmp.newFolder("out").toPath()
     val first = assertNotNull(resolveInstalledEquinoxAppRuntime(outputRoot, JDT_BUILD_APPLICATION_ID, "b", pdeRuntime = runtime))
     val stampFile = first.configurationDir.resolveSibling(EQUINOX_RUNTIME_STAMP_FILE)
@@ -297,7 +358,7 @@ class PdeRuntimeTest {
   @Test
   fun `each application gets its own configuration area`() {
     val runtime = runtime()
-    runtime.installFromArchive(writeFakeRuntimeArchive(tmp.root.toPath().resolve("r.zip"), "1.2.3"))
+    runtime.installFromArchive(archive())
     val outputRoot = tmp.newFolder("out").toPath()
     val build = assertNotNull(resolveInstalledEquinoxAppRuntime(outputRoot, JDT_BUILD_APPLICATION_ID, "b", pdeRuntime = runtime))
     val setup = assertNotNull(resolveInstalledEquinoxAppRuntime(outputRoot, WORKSPACE_SETUP_APPLICATION_ID, "s", pdeRuntime = runtime))
@@ -319,63 +380,17 @@ class PdeRuntimeTest {
     return out.toString(StandardCharsets.UTF_8)
   }
 
-  private fun withServer(files: Map<String, ByteArray>, block: (String) -> Unit) {
-    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-    server.createContext("/") { exchange ->
-      val body = files[exchange.requestURI.path]
-      if (body == null) {
-        exchange.sendResponseHeaders(404, -1)
-      } else {
-        exchange.sendResponseHeaders(200, body.size.toLong())
-        exchange.responseBody.use { it.write(body) }
-      }
-      exchange.close()
-    }
-    server.start()
-    try {
-      block("http://127.0.0.1:${server.address.port}")
-    } finally {
-      server.stop(0)
-    }
-  }
-
   companion object {
-    /** A runtime archive with just enough in it to pass validation: properties, launcher, framework. */
-    fun writeFakeRuntimeArchive(archive: Path, version: String, lazyBundles: List<Pair<String, String>> = emptyList()): Path {
-      ZipOutputStream(Files.newOutputStream(archive)).use { zip ->
-        zip.putNextEntry(ZipEntry(PdeRuntime.PROPERTIES_FILE))
-        zip.write("version=$version\n".toByteArray())
-        zip.closeEntry()
-        zip.putNextEntry(ZipEntry("plugins/"))
-        zip.closeEntry()
-        listOf(
-          "org.eclipse.osgi" to "3.22.0",
-          "org.eclipse.equinox.launcher" to "1.6.900",
-          "org.eclipse.equinox.simpleconfigurator" to "1.5.300"
-        ).forEach { (bsn, bundleVersion) ->
-          zip.putNextEntry(ZipEntry("plugins/${bsn}_$bundleVersion.jar"))
-          zip.write(bundleJar(bsn, bundleVersion))
-          zip.closeEntry()
-        }
-        lazyBundles.forEach { (bsn, bundleVersion) ->
-          zip.putNextEntry(ZipEntry("plugins/${bsn}_$bundleVersion.jar"))
-          zip.write(bundleJar(bsn, bundleVersion, lazy = true))
-          zip.closeEntry()
-        }
-      }
-      return archive
-    }
+    /** Just enough pins for a runtime that validates and launches: framework, launcher, simpleconfigurator. */
+    val PINS = listOf(
+      PinnedBundle("org.eclipse.osgi_3.22.0.jar"),
+      PinnedBundle("org.eclipse.equinox.launcher_1.6.900.jar"),
+      PinnedBundle("org.eclipse.equinox.simpleconfigurator_1.5.300.jar")
+    )
 
-    private fun bundleJar(bsn: String, version: String, lazy: Boolean = false): ByteArray {
-      val manifest = Manifest().apply {
-        mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
-        mainAttributes.putValue("Bundle-SymbolicName", bsn)
-        mainAttributes.putValue("Bundle-Version", version)
-        if (lazy) mainAttributes.putValue("Bundle-ActivationPolicy", "lazy")
-      }
-      val bytes = ByteArrayOutputStream()
-      JarOutputStream(bytes, manifest).use { }
-      return bytes.toByteArray()
+    fun writeAppBundle(path: Path, marker: String = "this build"): Path {
+      Files.createDirectories(path.parent)
+      return Files.write(path, LocalP2Repository.bundleJar("cn.varsa.pde", "1.0.0" + if (marker == "this build") "" else ".${marker.replace(" ", "")}"))
     }
   }
 }
