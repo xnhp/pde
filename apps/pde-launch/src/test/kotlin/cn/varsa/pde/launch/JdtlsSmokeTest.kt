@@ -221,7 +221,7 @@ class JdtlsSmokeTest {
 
   @Test
   fun `smoke definition into target bundle uses sources`() {
-    val bundlePool = Paths.get("/home/ben/Desktop/issues/bundle-pool/plugins")
+    val bundlePool = resolveTargetBundlePoolPlugins()
     val targetJar = bundlePool.resolve("org.osgi.util.function_1.2.0.202109301733.jar")
     val sourceJar = bundlePool.resolve("org.osgi.util.function.source_1.2.0.202109301733.jar")
     if (!Files.isRegularFile(targetJar) || !Files.isRegularFile(sourceJar)) {
@@ -255,7 +255,7 @@ class JdtlsSmokeTest {
 
   @Test
   fun `smoke definition into target bundle without sources returns classfile uri`() {
-    val bundlePool = Paths.get("/home/ben/Desktop/issues/bundle-pool/plugins")
+    val bundlePool = resolveTargetBundlePoolPlugins()
     val targetJar = bundlePool.resolve("org.osgi.util.function_1.2.0.202109301733.jar")
     if (!Files.isRegularFile(targetJar)) {
       throw IllegalStateException("Target jar not found under ${bundlePool}")
@@ -509,14 +509,19 @@ private fun resolveIssueConfig(issueRoot: Path): Path? {
 
 private fun resolveKnimeGatewayRoot(): Path? {
   val env = envPath("JDTLS_ROOT")
-  if (env != null && Files.isDirectory(env)) return env
-  val default = Paths.get("/home/ben/Desktop/jdtls-playground/knime-gateway")
-  return if (Files.isDirectory(default)) default else null
+  return if (env != null && Files.isDirectory(env)) env else null
 }
 
 private fun resolveKnimeServerClientRoot(): Path? {
-  val default = Paths.get("/home/ben/repos/knime-server-client")
-  return if (Files.isDirectory(default)) default else null
+  val env = envPath("JDTLS_SERVER_CLIENT_ROOT")
+  return if (env != null && Files.isDirectory(env)) env else null
+}
+
+/** The `plugins/` directory of the bundle pool in `JDTLS_BUNDLE_POOL`; skips the test when it is unset. */
+private fun resolveTargetBundlePoolPlugins(): Path {
+  val bundlePool = envPath("JDTLS_BUNDLE_POOL")
+  assumeTrue("Skipping target bundle smoke test; set JDTLS_BUNDLE_POOL to a bundle pool directory.", bundlePool != null)
+  return bundlePool!!.resolve("plugins")
 }
 
 private fun resolveJdtlsInstallation(): Pair<Path, Path> {
@@ -973,9 +978,9 @@ private fun createWorkspaceWithTargetSource(targetJar: Path, sourceJar: Path?): 
 }
 
 private fun copyTargetDefinition(outputDir: Path): Path {
-  val resource = JdtlsSmokeTest::class.java.getResourceAsStream("/targets/KNIME-AP-internal.target")
+  val resource = JdtlsSmokeTest::class.java.getResourceAsStream("/targets/KNIME-AP-nightly.target")
     ?: error("Missing target definition resource")
-  val targetFile = outputDir.resolve("KNIME-AP-internal.target")
+  val targetFile = outputDir.resolve("KNIME-AP-nightly.target")
   resource.use { input ->
     Files.newOutputStream(targetFile).use { output ->
       input.copyTo(output)
@@ -998,7 +1003,7 @@ private fun resolveExistingTargetSpec(workspaceRoot: Path, modulePaths: List<Pat
     ?.let { Paths.get(it) }
     ?: Paths.get("/tmp/jdtls-target-test")
   Files.createDirectories(baseDir)
-  val targetFile = baseDir.resolve("KNIME-AP-internal.target")
+  val targetFile = baseDir.resolve("KNIME-AP-nightly.target")
   if (!Files.isRegularFile(targetFile)) {
     copyTargetDefinition(baseDir)
   }
