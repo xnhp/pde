@@ -331,7 +331,7 @@ internal val pdeCommand = CliCommandGroup(
     CliCommandLeaf(
       name = "compile",
       description = "Compile PDE Java bundles",
-      handler = { args -> compileMain(args) },
+      handler = { args -> compileMain(args, failureHint = ::fetchJarsCompileHint) },
       mixinStandardHelpOptions = true,
       options = compileOptions,
       positionalArgs = compilePositionals

@@ -1,5 +1,6 @@
 package cn.varsa.pde.launch
 
+import cn.varsa.pde.resolver.cli.Prerequisites
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.Path
@@ -147,6 +148,16 @@ internal fun findEmptyFetchJarsOutputDirs(bundlePath: Path): List<Pair<Path, Pat
   discoverFetchJarsProjects(bundlePath).flatMap { project ->
     project.outputDirs.filter { !containsJar(it) }.map { it to project.dir }
   }
+
+/**
+ * What `pde compile` adds when the bundle at [bundlePath] fails to compile while a fetch-jars helper's
+ * output directory is still empty; null when every helper has run.
+ */
+internal fun fetchJarsCompileHint(bundlePath: Path): String? {
+  val emptyOutputDirs = findEmptyFetchJarsOutputDirs(bundlePath).map { it.first }
+  if (emptyOutputDirs.isEmpty()) return null
+  return "no fetched jars in ${emptyOutputDirs.joinToString(", ")}. ${Prerequisites.runFirst("pde fetch-jars")}"
+}
 
 private fun containsJar(dir: Path): Boolean {
   if (!Files.isDirectory(dir)) return false

@@ -117,4 +117,19 @@ class FetchJarsCommandTest {
 
     assertEquals(1, exitCode)
   }
+
+  @Test
+  fun `fetch-jars without a config fails and names pde init-config`() {
+    val err = ByteArrayOutputStream()
+    val savedErr = System.err
+    System.setErr(PrintStream(err))
+    val exitCode = try {
+      FetchJarsCommand.main(emptyArray())
+    } finally {
+      System.setErr(savedErr)
+    }
+
+    assertEquals(1, exitCode)
+    assertTrue(err.toString().contains("run 'pde init-config' first"), err.toString())
+  }
 }

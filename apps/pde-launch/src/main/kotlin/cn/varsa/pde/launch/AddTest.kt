@@ -1,6 +1,7 @@
 package cn.varsa.pde.launch
 
 import cn.varsa.pde.resolver.cli.maturityTag
+import cn.varsa.pde.resolver.cli.Prerequisites
 import kotlinx.cli.ArgParser
 import kotlinx.cli.ArgType
 import org.yaml.snakeyaml.DumperOptions
@@ -37,7 +38,7 @@ object AddTestCommand {
 private fun addTest(pluginName: String, className: String) {
   val cwd = currentWorkingDir()
   val configPath = findConfigPath(cwd)
-    ?: fail("No launch config found (pde.yaml/launch.yaml/pde-launch.yaml).")
+    ?: fail(Prerequisites.noLaunchConfig(configOption = false))
 
   val normalizedPluginName = requireNonBlank(pluginName, "Plugin name must be non-empty")
   val normalizedClassName = requireNonBlank(className, "Class name must be non-empty")

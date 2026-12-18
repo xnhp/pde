@@ -7,6 +7,7 @@ import cn.varsa.cli.core.CliStyle
 import cn.varsa.cli.core.ColorMode
 import cn.varsa.pde.resolver.cli.config.LaunchConfigContext
 import cn.varsa.pde.resolver.cli.config.LaunchConfigLoader
+import cn.varsa.pde.resolver.cli.Prerequisites
 import kotlinx.cli.ArgParser
 import kotlinx.cli.ArgType
 import kotlinx.cli.optional
@@ -53,7 +54,7 @@ object VscodeInit {
       return 1
     }
     if (configPath == null) {
-      logger.severe("No launch config found (pde.yaml/launch.yaml/pde-launch.yaml). Use --config.")
+      logger.severe(Prerequisites.noLaunchConfig())
       return 1
     }
 

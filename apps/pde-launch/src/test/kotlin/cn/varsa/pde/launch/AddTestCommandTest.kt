@@ -8,6 +8,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 class AddTestCommandTest {
   private val originalUserDir = System.getProperty("user.dir")
@@ -60,5 +61,21 @@ class AddTestCommandTest {
   private fun readYamlMap(contents: String): Map<*, *> {
     val yaml = Yaml()
     return yaml.load<Any>(contents) as Map<*, *>
+  }
+
+  @Test
+  fun `fails without a config and names pde init-config`() {
+    System.setProperty("user.dir", Files.createTempDirectory("pde-add-test-no-config").toString())
+    val stderr = ByteArrayOutputStream()
+    val originalErr = System.err
+    System.setErr(PrintStream(stderr))
+    val exitCode = try {
+      AddTestCommand.main(arrayOf("org.example.bundle", "org.example.FooTest"))
+    } finally {
+      System.setErr(originalErr)
+    }
+
+    assertEquals(1, exitCode)
+    assertTrue(stderr.toString().contains("Run 'pde init-config' first."), stderr.toString())
   }
 }

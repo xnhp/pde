@@ -142,6 +142,18 @@ class FetchJarsCheckTest {
   }
 
   @Test
+  fun `compile hint names pde fetch-jars while an output dir is empty`() {
+    val bundleDir = Files.createTempDirectory("fetch-jars-compile-hint")
+    fetchDir(bundleDir, "lib/fetch_jars", dependencyPluginPom(".."))
+
+    val hint = fetchJarsCompileHint(bundleDir)
+
+    assertEquals("no fetched jars in ${bundleDir.resolve("lib")}. Run 'pde fetch-jars' first.", hint)
+    Files.writeString(bundleDir.resolve("lib/some-dep.jar"), "")
+    assertEquals(null, fetchJarsCompileHint(bundleDir))
+  }
+
+  @Test
   fun `ignores output dir that already has jars`() {
     val bundleDir = Files.createTempDirectory("fetch-jars-populated")
     fetchDir(bundleDir, "lib/fetch_jars", dependencyPluginPom(".."))

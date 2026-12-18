@@ -3,6 +3,7 @@ package cn.varsa.pde.launch
 import cn.varsa.pde.resolver.cli.config.LaunchConfigLoader
 import cn.varsa.pde.resolver.cli.config.WorkspaceModuleResolver
 import cn.varsa.pde.resolver.cli.discoverConfigFile
+import cn.varsa.pde.resolver.cli.Prerequisites
 import kotlinx.cli.ArgParser
 import kotlinx.cli.ArgType
 import kotlinx.cli.optional
@@ -67,7 +68,7 @@ object LspIgnoreCommand {
       return 1
     }
     if (configPath == null) {
-      logger.severe("No launch config found (pde.yaml/launch.yaml/pde-launch.yaml). Use --config.")
+      logger.severe(Prerequisites.noLaunchConfig())
       return 1
     }
 
