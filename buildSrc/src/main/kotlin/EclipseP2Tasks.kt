@@ -15,8 +15,8 @@ import java.io.File
  * True when the build was asked to skip everything that needs a real Eclipse SDK install
  * (`-PskipEclipseRuntimes=true`).
  *
- * Materializing an Equinox runtime needs either a local Eclipse SDK (`eclipseSdk`, which defaults
- * to a developer-machine path) or a warm pinned-bundle cache in the Gradle user home (see
+ * Materializing an Equinox runtime needs either a local Eclipse SDK (`-PeclipseSdk`, no default)
+ * or a warm pinned-bundle cache in the Gradle user home (see
  * [pinnedRuntimeBundleCacheDir]). Neither exists on a plain CI runner, yet the resulting runtime
  * archives are wired into `processResources`/`assemble`, which drags `check` into needing an SDK
  * just to run unit tests that never touch a runtime.
@@ -29,6 +29,19 @@ import java.io.File
 fun Project.skipEclipseRuntimes(): Boolean =
   providers.gradleProperty("skipEclipseRuntimes").orNull?.toBoolean() == true
 
+/** The failure when a task needs the Eclipse SDK and `eclipseSdk` is not set. */
+const val MISSING_ECLIPSE_SDK =
+  "The Gradle property 'eclipseSdk' is not set. Pass -PeclipseSdk=/path/to/eclipse-sdk (an extracted Eclipse SDK), " +
+    "or set eclipseSdk in ~/.gradle/gradle.properties. See the README, section Build."
+
+/**
+ * The Eclipse SDK install from `-PeclipseSdk`. Resolving it when the property is unset fails with
+ * [MISSING_ECLIPSE_SDK], so use it only where the SDK is required; `orNull` throws as well.
+ */
+fun Project.requiredEclipseSdkDir(): Provider<File> =
+  providers.gradleProperty("eclipseSdk").map { file(it) }
+    .orElse(provider<File> { throw GradleException(MISSING_ECLIPSE_SDK) })
+
 /**
  * Resolves the Equinox launcher jar inside an Eclipse SDK install, used to invoke
  * headless p2 applications (FeaturesAndBundlesPublisher, p2.director).
@@ -38,7 +51,7 @@ fun Project.equinoxLauncherJar(sdkDir: Provider<File>): Provider<File> = provide
     val jar = file(jarPath)
     if (jar.isFile) return@provider jar
   }
-  val sdk = sdkDir.get()
+  val sdk = sdkDir.orNull ?: throw GradleException(MISSING_ECLIPSE_SDK)
   sdk.resolve("plugins")
     .listFiles { f -> f.name.startsWith("org.eclipse.equinox.launcher_") && f.name.endsWith(".jar") }
     ?.firstOrNull()
@@ -265,7 +278,7 @@ fun Project.registerPinnedRuntimeMaterialize(
  * shared [cacheDir], and rewrites [lockFile] with the resulting sorted filename list.
  *
  * Manual/CI-only: NOT wired into `assemble`/`build`/`installDist`. Needs the local Eclipse SDK
- * (`eclipseSdk` in `gradle.properties`) and, currently, the `p2Repositories` remote fallback
+ * (`-PeclipseSdk`) and, currently, the `p2Repositories` remote fallback
  * (still load-bearing for the `osgi.ee JavaSE-21` capability gap documented there). Commit the
  * resulting `tools/<tool>/runtime-bundles.lock` change. Run this (once per runtime: `pde-runtime`,
  * `target-installer`) when:

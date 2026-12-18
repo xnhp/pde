@@ -4,6 +4,7 @@ import eclipsep2.registerMaterializeRuntime
 import eclipsep2.registerPinnedRuntimeMaterialize
 import eclipsep2.registerRegeneratePinnedRuntimeBundles
 import eclipsep2.pinnedRuntimeBundleCacheDir
+import eclipsep2.requiredEclipseSdkDir
 import eclipsep2.skipEclipseRuntimes
 
 plugins {
@@ -22,7 +23,8 @@ dependencies {
   tinylogLibs("org.tinylog:tinylog-impl:2.7.0")
 }
 
-val eclipseSdkDir = providers.gradleProperty("eclipseSdk").map { file(it) }
+// Required even for compiling: the sources compile against the SDK's plugins/ jars.
+val eclipseSdkDir = requiredEclipseSdkDir()
 val launcherJar = equinoxLauncherJar(eclipseSdkDir)
 
 sourceSets {
