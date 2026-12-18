@@ -234,7 +234,7 @@ Releases are produced via the **Release** GitHub Actions workflow:
    `https://github.com/<repository>/releases/download/cli/vX.Y.Z/`, so their names must not change.
    `<repository>` is stamped into the CLI at build time: the workflow passes
    `-PpdeReleaseRepository=${{ github.repository }}`; builds without the property use
-   `knime-sandbox/pde`. `PDE_RUNTIMES_BASE_URL` overrides the whole download base at run time.
+   `xnhp/pde`. `PDE_RUNTIMES_BASE_URL` overrides the whole download base at run time.
 7. After the workflow succeeds, confirm the release pages contain the correct
    artifacts, and optionally run `PDE_SMOKE_DOWNLOAD=1 scripts/release-smoke-test.sh` to check the
    download path against the published release. Use `gh release view <tag> --repo xnhp/pde --json assets --jq '.assets | length'`

@@ -151,7 +151,7 @@ class PdeRuntimeTest {
     // from any repository.
     val stamped = System.getProperty("pde.test.releaseRepository")
     assertEquals(stamped, PdeRuntime.releaseRepository())
-    assertEquals("knime-sandbox/pde", PdeRuntime.DEFAULT_RELEASE_REPOSITORY)
+    assertEquals("xnhp/pde", PdeRuntime.DEFAULT_RELEASE_REPOSITORY)
     assertEquals(
       "https://github.com/$stamped/releases/download/cli/v1.2.3/pde-runtime-1.2.3.zip",
       PdeRuntime(tmp.root.toPath(), "1.2.3").assetUrl
