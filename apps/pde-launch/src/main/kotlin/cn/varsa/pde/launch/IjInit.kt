@@ -45,6 +45,7 @@ object IjInit {
 
   private val eclipseTargetLocationRegex = Regex("""(<location[^>]*?\slocation=\")([^\"]+)(\")""")
   private val launcherJarRegex = Regex("""(\slauncherJar=\")([^\"]*)(\")""")
+  private val launcherJarHostRegex = Regex("""(<component name="TcRacTargetDefinitions"|<location\b)([^>]*?)(/?>)""")
 
   fun main(args: Array<String>): Int {
     CliLogging.configure(CliLogLevel.INFO, CliStyle.useColor(ColorMode.AUTO))
@@ -213,11 +214,19 @@ object IjInit {
     val file = projectDir.resolve(".idea/eclipse-partial.xml")
     val contents = Files.readString(file)
     val escaped = xmlEscape(launcherJarPath)
-    if (!launcherJarRegex.containsMatchIn(contents)) {
-      fail("Could not find launcherJar entries in ${file}")
+    if (!launcherJarHostRegex.containsMatchIn(contents)) {
+      fail("Could not find target definition entries in ${file}")
     }
-    val replaced = launcherJarRegex.replace(contents) { match ->
-      "${match.groupValues[1]}${escaped}${match.groupValues[3]}"
+    // The template carries no launcherJar, so that a project without a bundle pool leaves it unset
+    // and the plugin reports the missing launcher instead of using a wrong path.
+    val replaced = launcherJarHostRegex.replace(contents) { host ->
+      val (start, attributes, end) = host.destructured
+      val updated = if (launcherJarRegex.containsMatchIn(attributes)) {
+        launcherJarRegex.replace(attributes) { match -> "${match.groupValues[1]}${escaped}${match.groupValues[3]}" }
+      } else {
+        "${attributes.trimEnd()} launcherJar=\"${escaped}\"" + if (end == "/>") " " else ""
+      }
+      "${start}${updated}${end}"
     }
     if (replaced != contents) {
       Files.writeString(file, replaced)
