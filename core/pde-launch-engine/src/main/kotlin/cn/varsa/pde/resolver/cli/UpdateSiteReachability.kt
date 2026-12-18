@@ -141,8 +141,8 @@ internal object UpdateSiteReachability {
       buildString {
         appendLine("$commandLabel: ${unreachable.size} of ${remote.size} update site(s) are unreachable:")
         unreachable.forEach { appendLine("  - ${it.uri} (${it.error})") }
-        appendLine("Downloads from these sites would fail. Check your network connection and VPN")
-        appendLine("(internal KNIME update sites are only reachable from the company network / VPN),")
+        appendLine("Downloads from these sites would fail. Check your network connection")
+        appendLine("(internal update sites may need a VPN),")
         append("or pass --$SKIP_REACHABILITY_CHECK_FLAG to run anyway.")
       }
     )

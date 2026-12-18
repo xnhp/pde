@@ -282,7 +282,7 @@ Options:
   --issue-dir <dir>    Base directory for config discovery
 
 Config:
-  If --profile is omitted, a bundled KNIME formatter profile is used.
+  If --profile is omitted, the bundled default profile is used.
   If --eclipse-home is omitted, the formatter uses the shared pde runtime; install it once with
   'pde runtimes install'. An archive set with -Dpde.eclipse.runtime.zip (or PDE_ECLIPSE_RUNTIME_ZIP)
   takes precedence, cached per target.eclipseRuntimeCache and target.p2Repositories from config.
