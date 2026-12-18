@@ -83,7 +83,7 @@ ARCHIVE=$REPO/tools/pde-runtime/build/distributions/pde-runtime-$VERSION.zip
 echo "  pde $VERSION: $PDE"
 echo "  runtime archive: $ARCHIVE ($(du -h "$ARCHIVE" | cut -f1))"
 echo "  work directory: $WORK"
-[[ -f $ARCHIVE && -f $ARCHIVE.sha256 ]] || { echo "Runtime archive or its sha256 is missing"; exit 1; }
+[[ -f $ARCHIVE ]] || { echo "Runtime archive is missing"; exit 1; }
 
 # An empty runtime cache of its own; the user's ~/.cache/pde/runtimes is not touched.
 export PDE_RUNTIMES_DIR=$WORK/runtimes

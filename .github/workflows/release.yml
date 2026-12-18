@@ -60,9 +60,10 @@ jobs:
             echo EOF
           } >> "$GITHUB_OUTPUT"
 
-      # The released artifacts contain real Equinox runtimes (the target installer in the CLI zip, the
-      # shared pde runtime as its own asset), so this job gets the full SDK and a populated pinned
-      # bundle cache -- never -PskipEclipseRuntimes, which would leave the runtimes out.
+      # The CLI zip contains a real Equinox runtime (the target installer), so this job gets the full
+      # SDK and a populated pinned bundle cache -- never -PskipEclipseRuntimes, which would leave it out.
+      # The shared runtime of the optional commands is not released: `pde runtimes install` assembles
+      # it from Eclipse's p2 repository and the app bundle in the CLI zip.
       - name: Setup Eclipse SDK
         id: eclipse
         uses: ./.github/actions/setup-eclipse-sdk
@@ -74,22 +75,16 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_ACTOR: ${{ github.actor }}
         run: >-
-          ./gradlew check :pde-cli:distZip :pde-runtime:runtimeDist :intellij:buildPlugin
-          :pde-cli:verifyTargetInstallerLauncherInDist
+          ./gradlew check :pde-cli:distZip :intellij:buildPlugin
+          :pde-cli:verifyTargetInstallerLauncherInDist :pde-cli:verifyPdeRuntimeAppBundleInDist
           -PpluginVersion=${{ steps.release_info.outputs.version }}
-          -PpdeReleaseRepository=${{ github.repository }}
           -PeclipseSdk=${{ steps.eclipse.outputs.sdk-path }}
 
       - name: List build outputs
         run: |
           ls -R apps/pde-launch/build/distributions || true
-          ls -R tools/pde-runtime/build/distributions || true
           ls -R intellij/build/distributions || true
 
-      # The shared runtime of the optional commands is uploaded next to the CLI zip, as
-      # pde-runtime-<version>.zip plus its .sha256. `pde runtimes install` downloads exactly these two
-      # assets from releases/download/cli/v<version>/ of the repository the build was stamped with
-      # (-PpdeReleaseRepository above; see PdeRuntime.assetUrl), so keep the names in sync.
       - name: Publish CLI release
         if: inputs.publish_cli == true
         env:
@@ -97,8 +92,6 @@ jobs:
         run: |
           gh release create "cli/v${{ steps.release_info.outputs.version }}" \
             "apps/pde-launch/build/distributions/pde-${{ steps.release_info.outputs.version }}.zip" \
-            "tools/pde-runtime/build/distributions/pde-runtime-${{ steps.release_info.outputs.version }}.zip" \
-            "tools/pde-runtime/build/distributions/pde-runtime-${{ steps.release_info.outputs.version }}.zip.sha256" \
             --title "CLI v${{ steps.release_info.outputs.version }}" \
             --notes-file build/release/notes.md \
             --target "${{ github.sha }}"
