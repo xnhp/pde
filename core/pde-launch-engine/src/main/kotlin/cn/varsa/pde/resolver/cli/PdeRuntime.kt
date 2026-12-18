@@ -142,7 +142,7 @@ class PdeRuntime(
   companion object {
     const val PROPERTIES_FILE = "pde-runtime.properties"
     /** Used when the build did not stamp a repository (see `pdeReleaseRepository` in the Gradle build). */
-    const val DEFAULT_RELEASE_REPOSITORY = "knime-sandbox/pde"
+    const val DEFAULT_RELEASE_REPOSITORY = "xnhp/pde"
     private const val RELEASE_PROPERTIES_RESOURCE = "pde-release.properties"
     const val UNVERSIONED = "0.0.0"
 
