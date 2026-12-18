@@ -159,9 +159,7 @@ See [the coverage notes](coverage.md) for the report-generation command.
 
 `pde api-baseline check`, `pde format`, `pde jdt-workspace init|build` and `pde lsp init|run` need an
 Eclipse runtime that the CLI download does not contain. Install it once per pde version with
-`pde runtimes install`: it installs the Eclipse bundles pinned for this pde version from Eclipse's p2
-repository (download.eclipse.org; `--repository <url>` for a mirror) and adds pde's app bundle from the
-CLI. Offline, install an archive built with `./gradlew :pde-runtime:runtimeDist` with
-`pde runtimes install --from <zip>`. `pde runtimes status`
+`pde runtimes install` (downloads `pde-runtime-<version>.zip` from the GitHub release and checks its
+sha256) or, offline, `pde runtimes install --from <pde-runtime-<version>.zip>`. `pde runtimes status`
 shows whether it is installed. Until then those commands fail and name `pde runtimes install`; the core
 commands above never need it.

@@ -6,15 +6,13 @@ import eclipsep2.registerRegeneratePinnedRuntimeBundles
 import eclipsep2.pinnedRuntimeBundleCacheDir
 import eclipsep2.pinnedRuntimeBundleJar
 import eclipsep2.skipEclipseRuntimes
+import java.security.MessageDigest
 
 // The shared Equinox runtime of the optional commands: `pde api-baseline check`, `pde format`,
 // `pde jdt-workspace init|build` (and `pde lsp init|run`, which run `jdt-workspace init`).
-// Users install it with `pde runtimes install`, which takes the Eclipse bundles pinned in
-// runtime-bundles.lock (shipped inside the CLI, see :pde-launch-engine) from Eclipse's p2 repository,
-// and the app bundle (appBundleJar) from lib/pde-runtime/ of the CLI distribution. runtimeDist assembles the
-// same runtime locally as pde-runtime-<version>.zip, for `pde runtimes install --from` (offline
-// use); it is not released. One app bundle carries all three Eclipse applications (plugin.xml);
-// the formatter loads JDT's jars from the same plugins/ directory.
+// It is a release asset of its own (pde-runtime-<version>.zip), not part of :pde-cli:distZip;
+// users install it with `pde runtimes install`. One app bundle carries all three Eclipse
+// applications (plugin.xml); the formatter loads JDT's jars from the same plugins/ directory.
 // The applications' code (src/main) lives here rather than in :pde-resolver, so the CLI's own
 // classpath carries none of the Eclipse platform libraries they compile against.
 
@@ -171,10 +169,8 @@ registerRegeneratePinnedRuntimeBundles(
   cacheDir = pinnedBundleCache,
   // p2.director renames installed bundles to the BSN_version convention regardless of the
   // source jar's own filename (appBundleJar names it "$appBsn-$appVersion.jar", dash-separated),
-  // so the exclude match must use the underscore form p2 actually produces on disk. The Equinox
-  // launcher stays pinned: `pde runtimes install` fetches it from Eclipse's p2 repository like
-  // every other bundle, so its version has to be one that repository has.
-  excludeNamePrefixes = provider { listOf("${appBsn}_") }
+  // so the exclude match must use the underscore form p2 actually produces on disk.
+  excludeNamePrefixes = provider { listOf("${appBsn}_", "org.eclipse.equinox.launcher_") }
 ).configure { dependsOn(resolveRuntimeViaP2Director) }
 
 val materializeRuntime = registerPinnedRuntimeMaterialize(
@@ -182,15 +178,13 @@ val materializeRuntime = registerPinnedRuntimeMaterialize(
   lockFile = provider { lockFile },
   cacheDir = pinnedBundleCache,
   appBundlePluginsDir = appBundleDir.map { it.dir("plugins") },
-  // The lock file pins the launcher (see above).
-  launcherJar = null,
+  launcherJar = launcherJar,
   destinationDir = runtimeDir
 )
 materializeRuntime { dependsOn(appBundleJar) }
 
-// The CLI version the runtime was built with, for `pde runtimes status`. `pde runtimes install --from`
-// does not trust it: it checks the archive's bundles against the pins and its app bundle against the
-// CLI's own copy.
+// `pde runtimes install` reads the version from here and refuses an archive of another version:
+// the app bundle embeds pde-resolver, so CLI and runtime must come from the same build.
 val runtimePropertiesDir = layout.buildDirectory.dir("runtime-properties")
 val writeRuntimeProperties by tasks.registering {
   description = "Write pde-runtime.properties (the CLI version the runtime belongs to)"
@@ -212,7 +206,7 @@ val writeRuntimeProperties by tasks.registering {
 }
 
 val runtimeZip by tasks.registering(Zip::class) {
-  description = "Assemble the shared pde runtime archive pde-runtime-<version>.zip (for 'pde runtimes install --from')"
+  description = "Assemble the shared pde runtime archive (release asset pde-runtime-<version>.zip)"
   group = "distribution"
   dependsOn(materializeRuntime)
   from(runtimeDir)
@@ -223,10 +217,34 @@ val runtimeZip by tasks.registering(Zip::class) {
   isReproducibleFileOrder = true
 }
 
-tasks.register("runtimeDist") {
-  description = "Build the runtime archive for 'pde runtimes install --from' (offline use, development builds)"
+val runtimeZipSha256 by tasks.registering {
+  description = "Write the sha256 of the runtime archive next to it (sha256sum format)"
   group = "distribution"
   dependsOn(runtimeZip)
+  val zipFile = layout.buildDirectory.file("distributions/pde-runtime-$runtimeVersion.zip")
+  val shaFile = layout.buildDirectory.file("distributions/pde-runtime-$runtimeVersion.zip.sha256")
+  inputs.file(zipFile)
+  outputs.file(shaFile)
+  doLast {
+    val archive = zipFile.get().asFile
+    val digest = MessageDigest.getInstance("SHA-256")
+    archive.inputStream().use { input ->
+      val buffer = ByteArray(1 shl 16)
+      while (true) {
+        val read = input.read(buffer)
+        if (read < 0) break
+        digest.update(buffer, 0, read)
+      }
+    }
+    val hex = digest.digest().joinToString("") { "%02x".format(it) }
+    shaFile.get().asFile.writeText("$hex  ${archive.name}\n")
+  }
+}
+
+tasks.register("runtimeDist") {
+  description = "Build the runtime archive and its sha256 (for 'pde runtimes install --from' and the release)"
+  group = "distribution"
+  dependsOn(runtimeZip, runtimeZipSha256)
 }
 
 // -PskipEclipseRuntimes=true keeps `assemble`/`build` off the Eclipse-SDK path so a
