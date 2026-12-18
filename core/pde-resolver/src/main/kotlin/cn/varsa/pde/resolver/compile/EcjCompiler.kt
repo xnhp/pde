@@ -71,35 +71,6 @@ class EcjCompiler : CompilerPort {
 
     val sourceLevel = compilerSourceLevel(spec) ?: "17"
     val targetLevel = compilerTargetLevel(spec, sourceLevel)
-    var classfileWarning: String? = null
-    val classfileMajor = ClassfileVersionChecker.classMajorForLevel(targetLevel)
-    if (classfileMajor != null) {
-      val targetVersion = ClassfileVersionChecker.javaVersionForLevel(targetLevel)
-      val mismatches = ClassfileVersionChecker.findMismatches(classpath, classfileMajor, targetVersion)
-      if (mismatches.isNotEmpty()) {
-        classfileWarning = buildString {
-          append("WARNING: Classpath contains class files requiring a newer Java version than the bundle target.\n")
-          append("Target: Java ").append(targetLevel)
-          spec.executionEnvironment?.let { append(" (BREE ").append(it).append(")") }
-          append("; max classfile version ").append(classfileMajor).append(".\n")
-          mismatches.take(2).forEach { mismatch ->
-            append("- ")
-              .append(mismatch.classpathEntry)
-              .append(": ")
-              .append(mismatch.classFile)
-              .append(" (major ")
-              .append(mismatch.majorVersion)
-              .append(")\n")
-          }
-          if (mismatches.size > 2) {
-            append("... and ").append(mismatches.size - 2).append(" more\n")
-          }
-          append("Use a target platform built for Java ")
-            .append(targetLevel)
-            .append(" or update the bundle BREE/compile prefs to match the target.")
-        }
-      }
-    }
     args += listOf("-source", sourceLevel, "-target", targetLevel)
     args += listOf("-encoding", "UTF-8")
     args += listOf("-proc:none") // processors are unsupported for now
@@ -115,6 +86,9 @@ class EcjCompiler : CompilerPort {
     } finally {
       prefsFile?.let { Files.deleteIfExists(it) }
     }
+    // The class-file scan opens every class file on the classpath (tens of thousands for a
+    // typical target platform), so it runs only to explain a failed compile.
+    val classfileWarning = if (success) null else classfileVersionWarning(spec, classpath, targetLevel)
 
     return BundleCompileResult(
       spec.bsn,
@@ -126,6 +100,34 @@ class EcjCompiler : CompilerPort {
       warningCount = compiler.globalWarningsCount + compiler.globalTasksCount,
       infoCount = compiler.globalInfoCount
     )
+  }
+
+  private fun classfileVersionWarning(spec: CompileSpec, classpath: List<String>, targetLevel: String): String? {
+    val classfileMajor = ClassfileVersionChecker.classMajorForLevel(targetLevel) ?: return null
+    val targetVersion = ClassfileVersionChecker.javaVersionForLevel(targetLevel)
+    val mismatches = ClassfileVersionChecker.findMismatches(classpath, classfileMajor, targetVersion)
+    if (mismatches.isEmpty()) return null
+    return buildString {
+      append("WARNING: Classpath contains class files requiring a newer Java version than the bundle target.\n")
+      append("Target: Java ").append(targetLevel)
+      spec.executionEnvironment?.let { append(" (BREE ").append(it).append(")") }
+      append("; max classfile version ").append(classfileMajor).append(".\n")
+      mismatches.take(2).forEach { mismatch ->
+        append("- ")
+          .append(mismatch.classpathEntry)
+          .append(": ")
+          .append(mismatch.classFile)
+          .append(" (major ")
+          .append(mismatch.majorVersion)
+          .append(")\n")
+      }
+      if (mismatches.size > 2) {
+        append("... and ").append(mismatches.size - 2).append(" more\n")
+      }
+      append("Use a target platform built for Java ")
+        .append(targetLevel)
+        .append(" or update the bundle BREE/compile prefs to match the target.")
+    }
   }
 
   /**
