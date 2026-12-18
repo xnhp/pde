@@ -10,6 +10,8 @@ flow.yaml
 gh-issues/
 pr-feedback/
 todos/
+# Emacs lock files
+.#*
 build
 build/release/
 tools/target-installer/build/

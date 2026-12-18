@@ -23,7 +23,7 @@ class TargetDefinitionBundleProvider : EclipseSDKBundleProvider() {
   ): Boolean {
 
     // rootDirectory being e.g.
-    // /home/ben/eclipse-workspace/.metadata/.plugins/org.eclipse.pde.core/.p2/org.eclipse.equinox.p2.engine/
+    // ~/eclipse-workspace/.metadata/.plugins/org.eclipse.pde.core/.p2/org.eclipse.equinox.p2.engine/
     //  \ profileRegistry/TARGET_DEFINITION%58;resource%58;%47;org.knime.sdk.setup%47;KNIME-AP.target.profile
     // (that leaf is a directory)
     val profileDirectory = resolveProfileDirectory(rootDirectory) ?: return false
@@ -33,8 +33,8 @@ class TargetDefinitionBundleProvider : EclipseSDKBundleProvider() {
     val bundlePoolPath = getBundlePoolPath(profileFile)
 
     // for example
-    //    "file:/home/ben/git-repositories/target-installer/resources/bundlepool/"
-    //    "file:/home/ben/eclipse-workspace/.metadata/.plugins/org.eclipse.pde.core/.bundle_pool/"
+    //    "file:/path/to/target-installer/resources/bundlepool/"
+    //    "file:/path/to/eclipse-workspace/.metadata/.plugins/org.eclipse.pde.core/.bundle_pool/"
     val bundlePool = bundlePoolPath?.let(::bundlePoolFile)?.takeIf { it.exists() }
     if (bundlePool == null) {
       printlnError("bundle pool location does not exist: $bundlePoolPath")

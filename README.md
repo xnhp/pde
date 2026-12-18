@@ -9,9 +9,9 @@ This projects provides a CLI to facilitate the basic steps for working on PDE pr
 Basic configuration is put into `pde.yaml`:
 ```
 target:
-  definition: /home/ben/Desktop/ap-dev-setup/target/KNIME-AP-internal.target
+  definition: ../target/KNIME-AP.target
   # installer is optional when using the packaged pde distribution
-  bundlePool: /home/ben/Desktop/issues/bundle-pool/
+  bundlePool: ../bundle-pool/
   # optional: force already-installed target/workspace bundles onto compile/run/test classpaths
   extraBundles:
     - org.example.some.bundle

@@ -4411,7 +4411,7 @@ internal fun apiBaselineCheckMain(
   // No-silent-fallback: --workspace-data is not simply optional. If it's missing, fall back to the
   // default location `pde jdt-workspace init` writes to; if that's also absent, fail loudly instead of
   // quietly degrading to the binary-only BundleComponent path (which reports since-tag/usage/version
-  // problems using the pre-EX-106 analysis that misses newly-added-API since-tag checks). The only
+  // problems using the older analysis that misses newly-added-API since-tag checks). The only
   // way to intentionally run that legacy path is --legacy.
   val explicitWorkspaceData = workspaceDataOpt?.let { Paths.get(it) }
   if (explicitWorkspaceData != null && !Files.isDirectory(explicitWorkspaceData)) {

@@ -62,11 +62,6 @@ public class Application implements IApplication{
         Logger.info("Using configuration from program arguments.");
         Logger.info("Using TP definition: " + resolvedConfig.targetDefinition());
 
-        // note: need to be connected to VPN in order to resolve/fetch from KNIME update sites (also public)
-
-        // devving on this will still use the epp plugin, but independently of the ap-with-epp effort and only using
-        //  /home/ben/eclipse as target location
-
         try {
             install(resolvedConfig, arguments);
             return IApplication.EXIT_OK;

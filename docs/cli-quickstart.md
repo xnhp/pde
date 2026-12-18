@@ -36,9 +36,9 @@ We have basic module-level change detection
 </summary>
 
 ```
-➜ 15:39 ben todo_NXT-4622-executor-to-serve-web-resources-dire pde compile
-[INFO] Discovered launch config in /home/ben/Desktop/issues/todo_NXT-4622-executor-to-serve-web-resources-dire/pde.yaml and will use it.
-[WARN] Using lowercase profile registry path: /home/ben/Desktop/issues/todo_NXT-4622-executor-to-serve-web-resources-dire/.target/p2/org.eclipse.equinox.p2.engine/profileRegistry/profile.profile
+$ pde compile
+[INFO] Discovered launch config in /work/my-issue/pde.yaml and will use it.
+[WARN] Using lowercase profile registry path: /work/my-issue/.target/p2/org.eclipse.equinox.p2.engine/profileRegistry/profile.profile
 [INFO] skipped com.knime.gateway.executor: Up-to-date; compile skipped
 [INFO] skipped com.knime.gateway.executor.tests: Up-to-date; compile skipped
 ```
@@ -131,7 +131,7 @@ Then launch with `pde test` (runs all configured tests) or `pde test foo` to run
 and observe nice output:
 
 ```
-➜ 15:36 ben todo_NXT-4622-executor-to-serve-web-resources-dire pde test
+$ pde test
 [TEST] START testNeitherSet()
 [PASS] testNeitherSet() (36ms)
 [TEST] START testSystemPropertySet()
