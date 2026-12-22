@@ -1,5 +1,6 @@
 package cn.varsa.idea.pde.partial.plugin.action
 
+import cn.varsa.idea.pde.partial.plugin.config.ResolveSessionService
 import cn.varsa.idea.pde.partial.plugin.facet.*
 import cn.varsa.idea.pde.partial.plugin.helper.*
 import cn.varsa.idea.pde.partial.plugin.i18n.EclipsePDEPartialBundles
@@ -49,7 +50,14 @@ fun resolveModule(project: Project?, module: Module?) {
         override fun resolve(project: Project, indicator: ProgressIndicator) {
           indicator.checkCanceled()
           indicator.text = "Resolving module ${it.name}"
-          PdeLibraryResolverRegistry.instance.resolveModule(it, indicator)
+          // A fresh session, so the project model reflects the manifests as they are now.
+          val session = ResolveSessionService.getInstance(project)
+          session.clear()
+          try {
+            PdeLibraryResolverRegistry.instance.resolveModule(it, indicator)
+          } finally {
+            session.clear()
+          }
         }
       }.backgroundResolve(this)
     }

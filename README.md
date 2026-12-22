@@ -169,11 +169,14 @@ names that command, e.g. `Run 'pde target install' first.` Build these messages 
     `installIUs` change (see `buildSrc/src/main/kotlin/EclipseP2Tasks.kt`).
 - IntelliJ/PDE project setup: `pde ide-init idea`
   - `--static-classpath` also writes the classpath `pde compile` resolves into the project: workspace
-    dependencies as module dependencies, target bundles as project libraries with their source bundles.
-    Target directories without a `.class` file below them (bundles holding only assets) are left out, and
-    so is a bundle left with no class roots.
-    For IntelliJ without pde's plugin (e.g. JetBrains' headless `intellij-server`); the plugin adds these
-    itself, so leave the flag off when you use it.
+    dependencies as module dependencies, target bundles as project libraries (`PDE: <bsn>@<version>`) with
+    their source bundles, `jars.extra.classpath` as the module library `PDE CompileOnly`. As in Eclipse PDE,
+    a host doesn't get the dependencies of its own fragments. Target directories without a `.class` file
+    below them (bundles holding only assets) are left out, and so is a bundle left with no class roots.
+    For IntelliJ without pde's plugin (e.g. JetBrains' headless `intellij-server`). The plugin builds the
+    same entries from the same model in pde's core and replaces them when it resolves.
+  - Each module's own `Bundle-ClassPath` jars go into its exported module library `PDE Runtime`, with or
+    without the flag.
 - JDT LS project setup: `pde ide-init jdtls` (Emacs/Eglot guide: `docs/jdtls-eglot.md`)
 
 ## Target installer

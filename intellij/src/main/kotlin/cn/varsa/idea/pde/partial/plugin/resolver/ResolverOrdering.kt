@@ -1,18 +1,27 @@
 package cn.varsa.idea.pde.partial.plugin.resolver
 
-import cn.varsa.idea.pde.partial.plugin.domain.BundleDefinition
-import cn.varsa.idea.pde.partial.common.ProjectLibraryNamePrefix
-import cn.varsa.pde.resolver.algo.ResolveResult
-import com.intellij.openapi.roots.OrderEntry
+/**
+ * The order of a module's entries after a resolve: the JDK and the module's own sources ([isLeading]) where they
+ * are, then the Kotlin runtime entries ([isKotlin]), then the entries the project model manages in the model's
+ * order ([managedOrder], matched by [keyOf]), then all others in their order.
+ */
+internal fun <T> arrangeOrderEntries(
+  entries: List<T>,
+  managedOrder: List<String>,
+  keyOf: (T) -> String?,
+  isLeading: (T) -> Boolean,
+  isKotlin: (T) -> Boolean
+): List<T> {
+  val leading = entries.filter(isLeading)
+  val kotlin = entries.filter { !isLeading(it) && isKotlin(it) }
+  val rest = entries.filter { !isLeading(it) && !isKotlin(it) }
+  val byKey = rest.mapNotNull { entry -> keyOf(entry)?.let { it to entry } }.toMap()
+  val managed = managedOrder.distinct().mapNotNull(byKey::get)
+  return leading + kotlin + managed + (rest - managed.toSet())
+}
 
-internal fun dependencyOrderFrom(
-  result: ResolveResult,
-  map: Map<String, OrderEntry>
-): List<OrderEntry> = result.bundles
-  .filter { !it.isWorkspace }
-  .flatMap { rb ->
-    val dash = "${rb.bsn}-${rb.version}"
-    val at = "$ProjectLibraryNamePrefix${rb.bsn}${BundleDefinition.canonicalNameSeparator}${rb.version}"
-    listOf(dash, "$ProjectLibraryNamePrefix$dash", at)
-  }
-  .mapNotNull { map[it] }
+/** The key of a module dependency in [arrangeOrderEntries]. */
+internal fun moduleKey(moduleName: String): String = "module:$moduleName"
+
+/** The key of a library entry in [arrangeOrderEntries]. */
+internal fun libraryKey(libraryName: String): String = "library:$libraryName"
