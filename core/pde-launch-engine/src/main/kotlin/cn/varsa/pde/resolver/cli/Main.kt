@@ -18,6 +18,7 @@ import cn.varsa.pde.remoterunner.parseForwardSpec
 import cn.varsa.pde.remoterunner.parsePortRange
 import cn.varsa.pde.remoterunner.parseReportTarget
 import cn.varsa.pde.remoterunner.startForwarders
+import cn.varsa.pde.resolver.algo.ClasspathExtras
 import cn.varsa.pde.resolver.algo.ResolveOptions
 import cn.varsa.pde.resolver.algo.WorkspaceBundleDescriptor
 import cn.varsa.pde.resolver.api.AnalyzerBundleArtifact
@@ -5049,9 +5050,30 @@ fun resolveCompileSpecs(
   // ranges), not the aggregate union of every bundle's closure -- which can carry several versions
   // of a multi-version library (e.g. Guava 19 and 33) and make ecj bind an overload the bundle
   // won't have at runtime (compile/launch version skew -> NoSuchMethodError).
-  return CompileService.buildSpecs(
-    planResult, workspaceInputs.descriptors, targetIndex, env.resolverOptions
+  // The closures also get the classpath extras of Eclipse PDE's Plug-in Dependencies container; the
+  // launch plan above doesn't, as Eclipse PDE's launch doesn't add them.
+  val compileOptions = env.resolverOptions.copy(
+    classpathExtras = ClasspathExtras(implicitDependencies = targetImplicitDependencies(configContext))
   )
+  return CompileService.buildSpecs(
+    planResult, workspaceInputs.descriptors, targetIndex, compileOptions
+  )
+}
+
+/**
+ * Symbolic names in the `<implicitDependencies>` of the target definition, empty without one. Eclipse
+ * PDE's RequiredPluginsClasspathContainer.addImplicitDependencies uses only their IDs, not their versions.
+ */
+private fun targetImplicitDependencies(context: LaunchConfigContext): List<String> {
+  val definition = runCatching { resolveTargetDefinition(context) }.getOrNull()
+    ?.takeIf { Files.isRegularFile(it) } ?: return emptyList()
+  val implicit = runCatching { TargetFileParser.parseImplicitDependencies(definition) }
+    .onFailure { logger.warning("Failed to read implicit dependencies from $definition: ${it.message}") }
+    .getOrNull().orEmpty()
+  if (implicit.isNotEmpty()) {
+    logger.info("target implicit dependencies: ${implicit.joinToString(", ") { it.id }}")
+  }
+  return implicit.map { it.id }
 }
 
 private fun formatDuration(durationMillis: Long): String {

@@ -43,6 +43,29 @@ object TargetFileParser {
     )
   }
 
+  /**
+   * The bundles in the target definition's `<implicitDependencies>`, as Eclipse PDE's
+   * TargetPersistence38Helper reads them: each `<plugin id=".." version=".."/>`, the version optional.
+   */
+  fun parseImplicitDependencies(path: Path): List<InstallUnitRef> {
+    val document = parseDocument(path)
+    val root = document.documentElement
+    val results = mutableListOf<InstallUnitRef>()
+    root.childElements()
+      .filter { it.nodeName.equals("implicitDependencies", ignoreCase = true) }
+      .flatMap { it.childElements() }
+      .filter { it.nodeName.equals("plugin", ignoreCase = true) }
+      .forEach { plugin ->
+        val id = plugin.getAttribute("id").trim()
+        if (id.isEmpty()) return@forEach
+        results += InstallUnitRef(id = id, version = plugin.getAttribute("version").trim().takeIf { it.isNotEmpty() })
+      }
+    return results
+  }
+
+  private fun Element.childElements(): List<Element> =
+    (0 until childNodes.length).mapNotNull { childNodes.item(it) as? Element }
+
   private fun parseDocument(path: Path): Document {
     val factory = DocumentBuilderFactory.newInstance()
     factory.isNamespaceAware = false

@@ -1,5 +1,6 @@
 package cn.varsa.pde.resolver.compile
 
+import cn.varsa.pde.resolver.algo.ClasspathExtras
 import cn.varsa.pde.resolver.algo.ResolveOptions
 import cn.varsa.pde.resolver.algo.WorkspaceBundleDescriptor
 import cn.varsa.pde.resolver.index.ResolvedBundle
@@ -97,6 +98,34 @@ class CompileFragmentClasspathTest {
       val specs = CompileService.buildSpecs(plan, workspace, target, options).specs
       assertEquals(listOf("host", "fragment", "consumer"), specs.map { it.bsn })
       assertTrue(specs.last().classpath.contains(fragment.classPathEntries.single().toString()))
+    } finally {
+      root.toFile().deleteRecursively()
+    }
+  }
+
+  @Test
+  fun `fragment's classpath extras stay on its own classpath`() {
+    val root = Files.createTempDirectory("compile-fragment-extras")
+    try {
+      fun bundle(bsn: String, vararg headers: Pair<String, String>, additionalBundles: List<String> = emptyList()) =
+        WorkspaceBundleDescriptor(
+          root.resolve(bsn), manifest(bsn, "1.0.0", *headers), classPathEntries = listOf(root.resolve("$bsn/bin")),
+          additionalBundles = additionalBundles
+        )
+      val consumer = bundle("consumer", "Require-Bundle" to "host")
+      val host = bundle("host")
+      val fragment = bundle("fragment", "Fragment-Host" to "host", additionalBundles = listOf("extra"))
+      val workspace = listOf(consumer, host, fragment)
+      val extra = root.resolve("extra-1.0.0")
+      val target = TargetPlatformIndex(mapOf(
+        "extra" to TreeMap<Version, ResolvedBundle>().apply { put(Version("1.0.0"), ResolvedBundle(extra, manifest("extra"), true)) }
+      ))
+      val options = ResolveOptions()
+      val plan = LaunchPlanner.build(LaunchEnvironment(target, workspace, options), LauncherOptions())
+      val specs = CompileService.buildSpecs(plan, workspace, target, options.copy(classpathExtras = ClasspathExtras())).specs
+      assertTrue(specs.single { it.bsn == "fragment" }.classpath.contains(extra.toString()))
+      assertTrue(specs.single { it.bsn == "consumer" }.classpath.contains(fragment.classPathEntries.single().toString()))
+      assertFalse(specs.single { it.bsn == "consumer" }.classpath.contains(extra.toString()))
     } finally {
       root.toFile().deleteRecursively()
     }

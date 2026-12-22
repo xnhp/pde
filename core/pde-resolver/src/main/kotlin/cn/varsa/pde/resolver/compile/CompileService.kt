@@ -63,8 +63,10 @@ object CompileService {
             }) return@forEach
           attached += fragment
           // Preserve each entry's dependency versions when a fragment's closure overlaps them.
+          // Classpath extras (additional bundles, JUnit runtime) belong to the fragment's own
+          // classpath, not to the bundles it is attached for.
           val closure = fragmentClosures.getOrPut(fragment) {
-            Resolver.resolve(target, workspace, descriptor, options).bundles.map {
+            Resolver.resolve(target, workspace, descriptor, options.copy(classpathExtras = null)).bundles.map {
               if (it.bsn == fragment.bsn) fragment else it
             }
           }

@@ -65,9 +65,10 @@ private fun parseCapabilityClauses(header: String?): List<CapabilityClause> {
   return clauses
 }
 
-/** Mandatory (non-`resolution:=optional`) Require-Capability clauses. */
-fun BundleManifest.requireCapabilityClauses(): List<CapabilityClause> =
-  parseCapabilityClauses(get(REQUIRE_CAPABILITY)).filterNot { it.directive[RESOLUTION_DIRECTIVE] == RESOLUTION_OPTIONAL }
+/** Require-Capability clauses, the `resolution:=optional` ones only with [includeOptional]. */
+fun BundleManifest.requireCapabilityClauses(includeOptional: Boolean = false): List<CapabilityClause> =
+  parseCapabilityClauses(get(REQUIRE_CAPABILITY))
+    .filter { includeOptional || it.directive[RESOLUTION_DIRECTIVE] != RESOLUTION_OPTIONAL }
 
 fun BundleManifest.provideCapabilityClauses(): List<CapabilityClause> =
   parseCapabilityClauses(get(PROVIDE_CAPABILITY))
