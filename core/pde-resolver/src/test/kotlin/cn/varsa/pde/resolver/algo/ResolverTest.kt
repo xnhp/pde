@@ -99,6 +99,24 @@ class ResolverTest {
   }
 
   @Test
+  fun targetSourceBundle_ofAnotherVersion_isNotAttached() {
+    val target = tpIndex(
+      rb("b", "1.0.0"),
+      rb("b.source", "1.1.0")
+    )
+    val entry = wbd(
+      "a",
+      "1.0.0",
+      REQUIRE_BUNDLE to "b"
+    )
+
+    val result = Resolver.resolve(target, emptyList(), entry)
+    val picked = result.bundles.firstOrNull { it.bsn == "b" }
+    assertNotNull(picked)
+    assertEquals(emptyList<Any>(), picked!!.sourceEntries)
+  }
+
+  @Test
   fun extraBundles_forceAddsBundleNotSelectedByResolution() {
     val target = tpIndex(
       rb("b", "1.0.0"),

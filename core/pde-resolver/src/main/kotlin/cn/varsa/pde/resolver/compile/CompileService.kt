@@ -15,7 +15,15 @@ import cn.varsa.pde.resolver.launch.LaunchPlanner
  */
 object CompileService {
 
-  data class Output(val specs: List<CompileSpec>)
+  /**
+   * @param closures each workspace bundle's resolved bundles (BSN -> bundles, itself included), in the
+   *   order its compile classpath lists their entries, without the workspace fragments attached to it.
+   *   Empty when the specs were built from precomputed classpaths.
+   */
+  data class Output(
+    val specs: List<CompileSpec>,
+    val closures: Map<String, List<ResolvedBundle>> = emptyMap()
+  )
 
   /** Build isolated compile closures, including fragments attached to the selected host versions. */
   fun buildSpecs(
@@ -41,6 +49,7 @@ object CompileService {
     }
     val fragmentClosures = mutableMapOf<ResolvedBundle, List<ResolvedBundle>>()
     val dependencies = plan.workspaceDependencies.toMutableMap()
+    val closures = mutableMapOf<String, List<ResolvedBundle>>()
     val classpaths = workspace.associate { entry ->
       val bsn = requireNotNull(entry.manifest.bundleSymbolicName?.key)
       val bundles = Resolver.resolve(target, workspace, entry, options).bundles.toMutableList()
@@ -67,16 +76,20 @@ object CompileService {
       } while (changed)
       // Fragments already compile after their workspace host. Do not add the reverse edge;
       // consumers depend on both, while host/fragment source cycles still need a joint compiler.
-      dependencies[bsn] = dependencies[bsn].orEmpty() + bundles
-        .filter { candidate ->
-          candidate.isWorkspace && candidate.bsn != bsn && fragments.none { (fragment, _, host) ->
-            fragment.bsn == candidate.bsn && host.first == bsn
-          }
-        }.map { it.bsn }
+      val closure = bundles.filter { candidate ->
+        !candidate.isWorkspace || fragments.none { (fragment, _, host) ->
+          fragment.bsn == candidate.bsn && host.first == bsn
+        }
+      }
+      closures[bsn] = closure
+      dependencies[bsn] = dependencies[bsn].orEmpty() + closure
+        .filter { it.isWorkspace && it.bsn != bsn }
+        .map { it.bsn }
       bsn to bundles.flatMap { it.classPathEntries }
         .map { it.toAbsolutePath().normalize().toString() }.distinct()
     }
     return buildSpecs(plan.copy(workspaceDependencies = dependencies), workspace, classpaths)
+      .copy(closures = closures)
   }
 
   /**

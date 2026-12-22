@@ -2,6 +2,10 @@ package cn.varsa.pde.launch
 
 import org.junit.Test
 import java.nio.file.Files
+import java.nio.file.Path
+import java.util.jar.Attributes
+import java.util.jar.JarOutputStream
+import java.util.jar.Manifest
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -319,6 +323,205 @@ class IjInitTest {
     val moduleFile = setupBundleFixture("ij-init-cp-missing", manifest)
     val contents = Files.readString(moduleFile)
     assertTrue(!contents.contains("module-library"))
+  }
+
+  /**
+   * An issue dir with a target (framework, a jar bundle with a source bundle, a directory bundle with a
+   * nested jar) and two workspace bundles: a host requiring both target bundles and shipping lib/own.jar,
+   * and a test fragment of the host.
+   */
+  private class StaticClasspathFixture {
+    val issueDir: Path = Files.createTempDirectory("ij-init-static")
+    val configPath: Path = issueDir.resolve("pde.yaml")
+    val plugins: Path = issueDir.resolve(".target/p2/bundle-pool/plugins")
+    val projectDir: Path get() = issueDir.resolve("ij-project")
+
+    init {
+      Files.writeString(issueDir.resolve("issue.yaml"), "id: EX-9\n")
+      val pool = plugins.parent
+      Files.createDirectories(plugins)
+      val registry = issueDir.resolve(".target/p2/org.eclipse.equinox.p2.engine/profileRegistry/profile.Profile")
+      Files.createDirectories(registry)
+      Files.writeString(
+        registry.resolve("1.profile"),
+        """
+          <?xml version="1.0" encoding="UTF-8"?>
+          <profile id="profile" timestamp="1" version="1.0.0">
+            <properties>
+              <property name="org.eclipse.equinox.p2.cache" value="${pool.toUri()}"/>
+            </properties>
+            <artifacts>
+              <artifact classifier="osgi.bundle" id="org.eclipse.osgi" version="1.0.0"/>
+              <artifact classifier="osgi.bundle" id="org.example.lib" version="1.0.0"/>
+              <artifact classifier="osgi.bundle" id="org.example.lib.source" version="1.0.0"/>
+              <artifact classifier="osgi.bundle" id="org.example.dir" version="2.0.0"/>
+            </artifacts>
+          </profile>
+        """.trimIndent()
+      )
+      bundleJar("org.eclipse.osgi_1.0.0.jar", "org.eclipse.osgi", "1.0.0")
+      bundleJar("org.example.lib_1.0.0.jar", "org.example.lib", "1.0.0", "Export-Package" to "org.example.lib")
+      bundleJar(
+        "org.example.lib.source_1.0.0.jar", "org.example.lib.source", "1.0.0",
+        "Eclipse-SourceBundle" to "org.example.lib;version=\"1.0.0\""
+      )
+      val dirBundle = plugins.resolve("org.example.dir_2.0.0")
+      Files.createDirectories(dirBundle.resolve("META-INF"))
+      Files.createDirectories(dirBundle.resolve("lib"))
+      Files.writeString(dirBundle.resolve("lib/inner.jar"), "")
+      Files.writeString(
+        dirBundle.resolve("META-INF/MANIFEST.MF"),
+        manifest("org.example.dir", "2.0.0", "Bundle-ClassPath: ., lib/inner.jar", "Export-Package: org.example.dir")
+      )
+
+      workspaceBundle(
+        "org.example.host",
+        manifest(
+          "org.example.host", "1.0.0",
+          "Bundle-ClassPath: ., lib/own.jar",
+          "Require-Bundle: org.example.lib, org.example.dir",
+          "Export-Package: org.example.host"
+        )
+      )
+      Files.createDirectories(issueDir.resolve("repo/org.example.host/lib"))
+      Files.writeString(issueDir.resolve("repo/org.example.host/lib/own.jar"), "")
+      workspaceBundle(
+        "org.example.host.tests",
+        manifest("org.example.host.tests", "1.0.0", "Fragment-Host: org.example.host")
+      )
+      Files.writeString(
+        configPath,
+        """
+          target:
+            profileId: profile
+            p2Path: .target/p2
+          bundles:
+            - path: repo/org.example.host
+            - path: repo/org.example.host.tests
+        """.trimIndent()
+      )
+    }
+
+    fun module(name: String): String = Files.readString(projectDir.resolve("ij-module-files/$name.iml"))
+
+    fun library(fileName: String): String = Files.readString(projectDir.resolve(".idea/libraries/$fileName.xml"))
+
+    private fun workspaceBundle(name: String, manifest: String) {
+      val dir = issueDir.resolve("repo").resolve(name)
+      Files.createDirectories(dir.resolve("src"))
+      Files.createDirectories(dir.resolve("META-INF"))
+      Files.writeString(dir.resolve("META-INF/MANIFEST.MF"), manifest)
+      Files.writeString(dir.resolve("build.properties"), "source.. = src/\n")
+    }
+
+    private fun bundleJar(fileName: String, bsn: String, version: String, vararg headers: Pair<String, String>) {
+      val mf = Manifest().apply {
+        mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
+        mainAttributes.putValue("Bundle-ManifestVersion", "2")
+        mainAttributes.putValue("Bundle-SymbolicName", bsn)
+        mainAttributes.putValue("Bundle-Version", version)
+        headers.forEach { (key, value) -> mainAttributes.putValue(key, value) }
+      }
+      JarOutputStream(Files.newOutputStream(plugins.resolve(fileName)), mf).use { }
+    }
+
+    private fun manifest(bsn: String, version: String, vararg headers: String): String =
+      (listOf("Manifest-Version: 1.0", "Bundle-ManifestVersion: 2", "Bundle-SymbolicName: $bsn", "Bundle-Version: $version") +
+        headers).joinToString("\n", postfix = "\n")
+  }
+
+  @Test
+  fun `static classpath adds workspace dependencies as module order entries`() {
+    val fixture = StaticClasspathFixture()
+
+    IjInit.initIjProjectFromConfig(fixture.configPath, fixture.issueDir, staticClasspath = true)
+
+    val tests = fixture.module("org.example.host.tests")
+    assertTrue(tests.contains("<orderEntry type=\"module\" module-name=\"org.example.host\" />"), tests)
+    // The host's attached test fragment stays out of its dependencies, so the modules form no cycle.
+    val host = fixture.module("org.example.host")
+    assertTrue(!host.contains("type=\"module\""), host)
+  }
+
+  @Test
+  fun `static classpath writes target bundles as project libraries in classpath order`() {
+    val fixture = StaticClasspathFixture()
+
+    IjInit.initIjProjectFromConfig(fixture.configPath, fixture.issueDir, staticClasspath = true)
+
+    val host = fixture.module("org.example.host")
+    val orderEntries = Regex("<orderEntry type=\"([a-zA-Z-]+)\"(?: name=\"([^\"]+)\")?").findAll(host)
+      .map { match -> match.groupValues[2].ifEmpty { match.groupValues[1] } }
+      .toList()
+    assertEquals(
+      listOf("inheritedJdk", "sourceFolder", "module-library", "org.example.lib_1.0.0", "org.example.dir_2.0.0"),
+      orderEntries
+    )
+    assertTrue(host.contains("<orderEntry type=\"library\" name=\"org.example.lib_1.0.0\" level=\"project\" />"), host)
+    // A module's own jars are exported, so modules depending on it see them as pde compile does.
+    assertTrue(host.contains("<orderEntry type=\"module-library\" exported=\"\">"), host)
+    assertTrue(host.contains("lib/own.jar!/"), host)
+    assertTrue(!host.contains("org.eclipse.osgi"), host)
+
+    val jarLibrary = fixture.library("org_example_lib_1_0_0")
+    assertTrue(jarLibrary.contains("<library name=\"org.example.lib_1.0.0\">"), jarLibrary)
+    assertTrue(
+      jarLibrary.contains("<root url=\"jar://\$PROJECT_DIR\$/../.target/p2/bundle-pool/plugins/org.example.lib_1.0.0.jar!/\" />"),
+      jarLibrary
+    )
+    val dirLibrary = fixture.library("org_example_dir_2_0_0")
+    assertTrue(dirLibrary.contains("<root url=\"file://\$PROJECT_DIR\$/../.target/p2/bundle-pool/plugins/org.example.dir_2.0.0\" />"), dirLibrary)
+    assertTrue(dirLibrary.contains("<root url=\"jar://\$PROJECT_DIR\$/../.target/p2/bundle-pool/plugins/org.example.dir_2.0.0/lib/inner.jar!/\" />"), dirLibrary)
+
+    // The fragment compiles against its host's closure, so it shares the host's libraries.
+    val tests = fixture.module("org.example.host.tests")
+    assertTrue(tests.contains("name=\"org.example.lib_1.0.0\" level=\"project\""), tests)
+  }
+
+  @Test
+  fun `static classpath attaches source bundles from the target`() {
+    val fixture = StaticClasspathFixture()
+
+    IjInit.initIjProjectFromConfig(fixture.configPath, fixture.issueDir, staticClasspath = true)
+
+    val jarLibrary = fixture.library("org_example_lib_1_0_0")
+    val sources = jarLibrary.substringAfter("<SOURCES>").substringBefore("</SOURCES>")
+    assertTrue(sources.contains("org.example.lib.source_1.0.0.jar!/"), jarLibrary)
+    val dirLibrary = fixture.library("org_example_dir_2_0_0")
+    assertTrue(dirLibrary.contains("<SOURCES />"), dirLibrary)
+  }
+
+  @Test
+  fun `static classpath removes the project libraries it wrote before and no module uses any more`() {
+    val fixture = StaticClasspathFixture()
+    IjInit.initIjProjectFromConfig(fixture.configPath, fixture.issueDir, staticClasspath = true)
+    val librariesDir = fixture.projectDir.resolve(".idea/libraries")
+    val stale = librariesDir.resolve("org_example_gone_1_0_0.xml")
+    Files.writeString(stale, Files.readString(librariesDir.resolve("org_example_lib_1_0_0.xml")))
+    val own = librariesDir.resolve("mine.xml")
+    Files.writeString(own, "<component name=\"libraryTable\"><library name=\"mine\" /></component>\n")
+
+    IjInit.initIjProjectFromConfig(fixture.configPath, fixture.issueDir, staticClasspath = true)
+
+    assertTrue(!Files.exists(stale))
+    assertTrue(Files.exists(own))
+    assertTrue(Files.exists(librariesDir.resolve("org_example_lib_1_0_0.xml")))
+  }
+
+  @Test
+  fun `without static classpath the module files hold only the bundle's own entries`() {
+    val fixture = StaticClasspathFixture()
+
+    IjInit.initIjProjectFromConfig(fixture.configPath, fixture.issueDir)
+
+    assertTrue(!Files.exists(fixture.projectDir.resolve(".idea/libraries")))
+    val host = fixture.module("org.example.host")
+    assertTrue(host.contains("<orderEntry type=\"module-library\">"), host)
+    assertTrue(host.contains("lib/own.jar!/"), host)
+    assertTrue(!host.contains("exported"), host)
+    assertTrue(!host.contains("type=\"library\""), host)
+    val tests = fixture.module("org.example.host.tests")
+    assertTrue(!tests.contains("type=\"module\""), tests)
   }
 
   @Test
