@@ -170,8 +170,7 @@ names that command, e.g. `Run 'pde target install' first.` Build these messages 
 - IntelliJ/PDE project setup: `pde ide-init idea`
   - `--static-classpath` also writes the classpath `pde compile` resolves into the project: workspace
     dependencies as module dependencies, target bundles as project libraries (`PDE: <bsn>@<version>`) with
-    their source bundles, `jars.extra.classpath` as the module library `PDE CompileOnly`. As in Eclipse PDE,
-    a host doesn't get the dependencies of its own fragments. Target directories without a `.class` file
+    their source bundles, `jars.extra.classpath` as the module library `PDE CompileOnly`. Target directories without a `.class` file
     below them (bundles holding only assets) are left out, and so is a bundle left with no class roots.
     For IntelliJ without pde's plugin (e.g. JetBrains' headless `intellij-server`). The plugin builds the
     same entries from the same model in pde's core and replaces them when it resolves.

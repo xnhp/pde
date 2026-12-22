@@ -21,8 +21,7 @@ import java.util.logging.Logger
 
 /**
  * Builds the [IjProjectModel] from the compile closures `pde compile` resolves ([CompileService.buildSpecs]), so the
- * IntelliJ project and `pde compile` see the same classpath, except that a host doesn't get the dependencies of its
- * own fragments, as in Eclipse PDE. Per workspace bundle with a module, in this order:
+ * IntelliJ project and `pde compile` see the same classpath. Per workspace bundle with a module, in this order:
  * - its own `Bundle-ClassPath` entries as the exported module library [IjLibraryNames.BUNDLE_CLASSPATH], as Eclipse
  *   PDE's ClasspathComputer exports a bundle's libraries;
  * - its closure in classpath order (a fragment's host first, as Eclipse PDE's addHostPlugin adds it): a workspace
@@ -38,7 +37,7 @@ object IjProjectModelBuilder {
   /**
    * @property workspace the workspace bundles, with and without a module.
    * @property closures each workspace bundle's resolved bundles in classpath order, itself included, as in
-   *   [CompileService.Output.closures] built without `attachOwnFragments`. Empty gives each module its own entries
+   *   [CompileService.Output.closures]. Empty gives each module its own entries
    *   only.
    * @property moduleBundles the paths of the workspace bundles that get a module; any other workspace bundle in a
    *   closure becomes a project library.
@@ -74,7 +73,7 @@ object IjProjectModelBuilder {
   ): Resolved {
     val environment = LaunchEnvironment(target, workspace, options.copy(classpathExtras = null))
     val plan = LaunchPlanner.build(environment, LauncherOptions(autoStartDefault = false), session)
-    val output = CompileService.buildSpecs(plan, workspace, target, options, attachOwnFragments = false)
+    val output = CompileService.buildSpecs(plan, workspace, target, options)
     val model = build(Input(workspace, output.closures, moduleBundles, target, extractionRoot))
     return Resolved(model, plan.problemsByScope)
   }

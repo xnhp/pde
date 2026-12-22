@@ -5018,14 +5018,10 @@ fun resolveCompileSpecs(
 
 /**
  * [resolveCompileSpecs] with the target index and workspace bundles it resolved from.
- *
- * @param attachOwnFragments whether a workspace host's closure also gets its own fragments' dependencies, as
- *   `pde compile` has it; see [CompileService.buildSpecs].
  */
 fun resolveCompileClasspaths(
   configContext: LaunchConfigContext,
-  framework: String = "org.eclipse.osgi",
-  attachOwnFragments: Boolean = true
+  framework: String = "org.eclipse.osgi"
 ): CompileResolution? {
   val extraBundles = configuredExtraBundles(configContext)
   val pinnedVersions = configuredPinnedVersions(configContext)
@@ -5078,7 +5074,7 @@ fun resolveCompileClasspaths(
     classpathExtras = ClasspathExtras(implicitDependencies = targetImplicitDependencies(configContext))
   )
   val output = CompileService.buildSpecs(
-    planResult, workspaceInputs.descriptors, targetIndex, compileOptions, attachOwnFragments
+    planResult, workspaceInputs.descriptors, targetIndex, compileOptions
   )
   return CompileResolution(output, targetIndex, workspaceInputs.descriptors)
 }

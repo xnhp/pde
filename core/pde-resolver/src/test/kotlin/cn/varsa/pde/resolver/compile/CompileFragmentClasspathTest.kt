@@ -156,4 +156,41 @@ class CompileFragmentClasspathTest {
     }
   }
 
+  @Test
+  fun `workspace host compiles without its own fragments, as in Eclipse PDE`() {
+    val root = Files.createTempDirectory("compile-host-own-fragments")
+    try {
+      fun bundle(bsn: String, vararg headers: Pair<String, String>) = WorkspaceBundleDescriptor(
+        root.resolve(bsn), manifest(bsn, "1.0.0", *headers), classPathEntries = listOf(root.resolve("$bsn/bin"))
+      )
+      val host = bundle("host")
+      val fragment = bundle("fragment", "Fragment-Host" to "host", "Require-Bundle" to "testlib")
+      // A package the host imports and only its fragment exports doesn't bring the fragment in either.
+      val importing = bundle("importing", "Import-Package" to "q")
+      val importingFragment = bundle("importing.fragment", "Fragment-Host" to "importing", "Export-Package" to "q")
+      val testlib = root.resolve("testlib-1.0.0")
+      val target = TargetPlatformIndex(mapOf(
+        "testlib" to TreeMap<Version, ResolvedBundle>().apply { put(Version("1.0.0"), ResolvedBundle(testlib, manifest("testlib"), true)) }
+      ))
+      val workspace = listOf(fragment, host, importingFragment, importing)
+      val options = ResolveOptions()
+      val plan = LaunchPlanner.build(LaunchEnvironment(target, workspace, options), LauncherOptions())
+      val output = CompileService.buildSpecs(plan, workspace, target, options)
+      val hostSpec = output.specs.single { it.bsn == "host" }
+      assertFalse(hostSpec.classpath.contains(fragment.classPathEntries.single().toString()))
+      assertFalse(hostSpec.classpath.contains(testlib.toString()))
+      assertEquals(listOf("host"), output.closures.getValue("host").map { it.bsn })
+      val importingSpec = output.specs.single { it.bsn == "importing" }
+      assertFalse(importingSpec.classpath.contains(importingFragment.classPathEntries.single().toString()))
+      // The fragments still compile against their hosts, after them.
+      val fragmentSpec = output.specs.single { it.bsn == "fragment" }
+      assertTrue(fragmentSpec.classpath.contains(host.classPathEntries.single().toString()))
+      assertTrue(fragmentSpec.classpath.contains(testlib.toString()))
+      assertTrue(output.specs.indexOf(hostSpec) < output.specs.indexOf(fragmentSpec))
+      assertTrue(output.specs.indexOf(importingSpec) < output.specs.indexOfFirst { it.bsn == "importing.fragment" })
+    } finally {
+      root.toFile().deleteRecursively()
+    }
+  }
+
 }
