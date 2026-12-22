@@ -168,6 +168,10 @@ names that command, e.g. `Run 'pde target install' first.` Build these messages 
     `./gradlew :pde-runtime:regeneratePinnedRuntimeBundles` after an Eclipse SDK bump or an
     `installIUs` change (see `buildSrc/src/main/kotlin/EclipseP2Tasks.kt`).
 - IntelliJ/PDE project setup: `pde ide-init idea`
+  - `--static-classpath` also writes the classpath `pde compile` resolves into the project: workspace
+    dependencies as module dependencies, target bundles as project libraries with their source bundles.
+    For IntelliJ without pde's plugin (e.g. JetBrains' headless `intellij-server`); the plugin adds these
+    itself, so leave the flag off when you use it.
 - JDT LS project setup: `pde ide-init jdtls` (Emacs/Eglot guide: `docs/jdtls-eglot.md`)
 
 ## Target installer

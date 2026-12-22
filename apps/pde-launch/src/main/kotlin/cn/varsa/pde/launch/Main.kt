@@ -271,7 +271,10 @@ internal val pdeCommand = CliCommandGroup(
           description = "Generate IntelliJ project",
           handler = { args -> IjInit.main(args) },
           mixinStandardHelpOptions = true,
-          options = ideInitOptions,
+          options = ideInitOptions + CliOption(
+            listOf("--static-classpath"),
+            "Write the compile classpath that pde compile resolves (module dependencies, target bundles as project libraries with sources) into the module files, for IntelliJ without the PDE plugin"
+          ),
           positionalArgs = ideInitPositionals
         ),
         CliCommandLeaf(
