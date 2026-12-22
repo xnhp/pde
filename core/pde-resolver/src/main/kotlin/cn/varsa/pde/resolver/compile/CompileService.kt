@@ -25,12 +25,19 @@ object CompileService {
     val closures: Map<String, List<ResolvedBundle>> = emptyMap()
   )
 
-  /** Build isolated compile closures, including fragments attached to the selected host versions. */
+  /**
+   * Build isolated compile closures, including fragments attached to the selected host versions.
+   *
+   * @param attachOwnFragments whether a workspace host's closure also gets the dependencies of its own fragments.
+   *   `pde compile` attaches them; Eclipse PDE doesn't (RequiredPluginsClasspathContainer adds a host's fragments
+   *   only with `-Dpde.allowCycles=true`), and neither does the IntelliJ project.
+   */
   fun buildSpecs(
     plan: LaunchPlanner.PlanResult,
     workspace: List<WorkspaceBundleDescriptor>,
     target: TargetPlatformIndex,
-    options: ResolveOptions
+    options: ResolveOptions,
+    attachOwnFragments: Boolean = true
   ): Output {
     val workspaceByPath = workspace.associateBy { it.path.toAbsolutePath().normalize() }
     val fragments = plan.selectedBundles.mapNotNull { bundle ->
@@ -58,6 +65,7 @@ object CompileService {
       do {
         var changed = false
         fragments.forEach { (fragment, descriptor, host) ->
+          if (!attachOwnFragments && host.first == bsn) return@forEach
           if (fragment in attached || bundles.none {
               it.bsn == host.first && (host.second?.includes(it.version) != false)
             }) return@forEach
