@@ -4928,55 +4928,8 @@ fun compileMain(args: Array<String>, failureHint: (bundlePath: Path) -> String? 
       logger.info("Discovered launch config in ${discoveredConfig.toAbsolutePath()} and will use it.")
     }
     val configContext = LaunchConfigLoader.load(discoveredConfig)
-    val extraBundles = configuredExtraBundles(configContext)
-    val pinnedVersions = configuredPinnedVersions(configContext)
-    logActiveExtraBundles(extraBundles)
-    val profilePath = resolveProfilePath(configContext)
-    if (profilePath == null) {
-      logger.severe("target profile path missing in YAML config; set target.profileId + target.p2Path.")
-      return 2
-    }
-    if (!Files.exists(profilePath)) {
-      logger.severe(Prerequisites.targetNotInstalled(profilePath))
-      return 2
-    }
-
-    val targetIndex = TargetPlatformCache.buildWithCache(listOf(profilePath))
-    val workspaceInputs = WorkspaceModuleResolver.resolve(configContext, allowMissingClasses = true)
-    val hasWorkspaceModules = workspaceInputs.descriptors.isNotEmpty()
-    val workspaceEntries = if (hasWorkspaceModules) {
-      workspaceInputs.descriptors
-    } else {
-      listOfNotNull(syntheticEntry(configContext, targetIndex))
-    }
-    val env = LaunchEnvironment(
-      targetIndex = targetIndex,
-      workspaceEntries = workspaceEntries,
-      resolverOptions = ResolveOptions(
-        whitelistPrefixes = emptySet(),
-        preferWorkspace = hasWorkspaceModules,
-        includeHostsForFragments = true,
-        pinnedVersions = pinnedVersions,
-        extraBundles = extraBundles
-      ),
-      autoStartBundles = emptyMap(),
-      startupLevels = emptyMap(),
-      devProperties = emptyMap()
-    )
-    val options = LauncherOptions(
-      frameworkBSN = framework,
-      autoStartDefault = false
-    )
-    val planResult = LaunchPlanner.build(env, options)
-    logPlanSummary(planResult)
-    // Each workspace bundle compiles against its OWN resolved closure (its declared Require-Bundle
-    // ranges), not the aggregate union of every bundle's closure -- which can carry several versions
-    // of a multi-version library (e.g. Guava 19 and 33) and make ecj bind an overload the bundle
-    // won't have at runtime (compile/launch version skew -> NoSuchMethodError).
-    val specs = CompileService.buildSpecs(
-      planResult, workspaceInputs.descriptors, targetIndex, env.resolverOptions
-    )
-      .specs
+    val compileOutput = resolveCompileSpecs(configContext, framework) ?: return 2
+    val specs = compileOutput.specs
       .map { spec ->
         val withDebug = if (debugInfo && spec.isWorkspace) {
           val prefs = spec.compilerPrefs.toMutableMap().apply {
@@ -5039,6 +4992,66 @@ fun compileMain(args: Array<String>, failureHint: (bundlePath: Path) -> String? 
     logger.severe("Launch config not found at ${Paths.get(configFile).toAbsolutePath()}")
   }
   return 2
+}
+
+/**
+ * Resolve what `pde compile` compiles against: the launch plan of [configContext]'s workspace bundles and,
+ * for each of them, its own resolve closure as a [CompileSpec]. Shared by `pde compile` and
+ * `pde ide-init idea --static-classpath`. Logs the reason and returns null when the target platform
+ * is not configured or not installed.
+ */
+fun resolveCompileSpecs(
+  configContext: LaunchConfigContext,
+  framework: String = "org.eclipse.osgi"
+): CompileService.Output? {
+  val extraBundles = configuredExtraBundles(configContext)
+  val pinnedVersions = configuredPinnedVersions(configContext)
+  logActiveExtraBundles(extraBundles)
+  val profilePath = resolveProfilePath(configContext)
+  if (profilePath == null) {
+    logger.severe("target profile path missing in YAML config; set target.profileId + target.p2Path.")
+    return null
+  }
+  if (!Files.exists(profilePath)) {
+    logger.severe(Prerequisites.targetNotInstalled(profilePath))
+    return null
+  }
+
+  val targetIndex = TargetPlatformCache.buildWithCache(listOf(profilePath))
+  val workspaceInputs = WorkspaceModuleResolver.resolve(configContext, allowMissingClasses = true)
+  val hasWorkspaceModules = workspaceInputs.descriptors.isNotEmpty()
+  val workspaceEntries = if (hasWorkspaceModules) {
+    workspaceInputs.descriptors
+  } else {
+    listOfNotNull(syntheticEntry(configContext, targetIndex))
+  }
+  val env = LaunchEnvironment(
+    targetIndex = targetIndex,
+    workspaceEntries = workspaceEntries,
+    resolverOptions = ResolveOptions(
+      whitelistPrefixes = emptySet(),
+      preferWorkspace = hasWorkspaceModules,
+      includeHostsForFragments = true,
+      pinnedVersions = pinnedVersions,
+      extraBundles = extraBundles
+    ),
+    autoStartBundles = emptyMap(),
+    startupLevels = emptyMap(),
+    devProperties = emptyMap()
+  )
+  val options = LauncherOptions(
+    frameworkBSN = framework,
+    autoStartDefault = false
+  )
+  val planResult = LaunchPlanner.build(env, options)
+  logPlanSummary(planResult)
+  // Each workspace bundle compiles against its OWN resolved closure (its declared Require-Bundle
+  // ranges), not the aggregate union of every bundle's closure -- which can carry several versions
+  // of a multi-version library (e.g. Guava 19 and 33) and make ecj bind an overload the bundle
+  // won't have at runtime (compile/launch version skew -> NoSuchMethodError).
+  return CompileService.buildSpecs(
+    planResult, workspaceInputs.descriptors, targetIndex, env.resolverOptions
+  )
 }
 
 private fun formatDuration(durationMillis: Long): String {
