@@ -4996,6 +4996,16 @@ fun compileMain(args: Array<String>, failureHint: (bundlePath: Path) -> String? 
 }
 
 /**
+ * What [resolveCompileClasspaths] resolves: the compile [output], and the target index and workspace bundles it
+ * was resolved from.
+ */
+data class CompileResolution(
+  val output: CompileService.Output,
+  val targetIndex: TargetPlatformIndex,
+  val workspace: List<WorkspaceBundleDescriptor>
+)
+
+/**
  * Resolve what `pde compile` compiles against: the launch plan of [configContext]'s workspace bundles and,
  * for each of them, its own resolve closure as a [CompileSpec]. Shared by `pde compile` and
  * `pde ide-init idea --static-classpath`. Logs the reason and returns null when the target platform
@@ -5004,7 +5014,19 @@ fun compileMain(args: Array<String>, failureHint: (bundlePath: Path) -> String? 
 fun resolveCompileSpecs(
   configContext: LaunchConfigContext,
   framework: String = "org.eclipse.osgi"
-): CompileService.Output? {
+): CompileService.Output? = resolveCompileClasspaths(configContext, framework)?.output
+
+/**
+ * [resolveCompileSpecs] with the target index and workspace bundles it resolved from.
+ *
+ * @param attachOwnFragments whether a workspace host's closure also gets its own fragments' dependencies, as
+ *   `pde compile` has it; see [CompileService.buildSpecs].
+ */
+fun resolveCompileClasspaths(
+  configContext: LaunchConfigContext,
+  framework: String = "org.eclipse.osgi",
+  attachOwnFragments: Boolean = true
+): CompileResolution? {
   val extraBundles = configuredExtraBundles(configContext)
   val pinnedVersions = configuredPinnedVersions(configContext)
   logActiveExtraBundles(extraBundles)
@@ -5055,9 +5077,10 @@ fun resolveCompileSpecs(
   val compileOptions = env.resolverOptions.copy(
     classpathExtras = ClasspathExtras(implicitDependencies = targetImplicitDependencies(configContext))
   )
-  return CompileService.buildSpecs(
-    planResult, workspaceInputs.descriptors, targetIndex, compileOptions
+  val output = CompileService.buildSpecs(
+    planResult, workspaceInputs.descriptors, targetIndex, compileOptions, attachOwnFragments
   )
+  return CompileResolution(output, targetIndex, workspaceInputs.descriptors)
 }
 
 /**
