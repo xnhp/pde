@@ -17,8 +17,7 @@ object CompileService {
 
   /**
    * @param closures each workspace bundle's resolved bundles (BSN -> bundles, itself included), in the
-   *   order its compile classpath lists their entries, without the workspace fragments attached to it.
-   *   Empty when the specs were built from precomputed classpaths.
+   *   order its compile classpath lists their entries. Empty when the specs were built from precomputed classpaths.
    */
   data class Output(
     val specs: List<CompileSpec>,
@@ -26,18 +25,15 @@ object CompileService {
   )
 
   /**
-   * Build isolated compile closures, including fragments attached to the selected host versions.
-   *
-   * @param attachOwnFragments whether a workspace host's closure also gets the dependencies of its own fragments.
-   *   `pde compile` attaches them; Eclipse PDE doesn't (RequiredPluginsClasspathContainer adds a host's fragments
-   *   only with `-Dpde.allowCycles=true`), and neither does the IntelliJ project.
+   * Build isolated compile closures, including fragments attached to the selected versions of the hosts a bundle
+   * depends on. A host's closure leaves out its own fragments, as Eclipse PDE's RequiredPluginsClasspathContainer
+   * does without `-Dpde.allowCycles=true`: a host doesn't compile against its fragments or their dependencies.
    */
   fun buildSpecs(
     plan: LaunchPlanner.PlanResult,
     workspace: List<WorkspaceBundleDescriptor>,
     target: TargetPlatformIndex,
-    options: ResolveOptions,
-    attachOwnFragments: Boolean = true
+    options: ResolveOptions
   ): Output {
     val workspaceByPath = workspace.associateBy { it.path.toAbsolutePath().normalize() }
     val fragments = plan.selectedBundles.mapNotNull { bundle ->
@@ -65,7 +61,7 @@ object CompileService {
       do {
         var changed = false
         fragments.forEach { (fragment, descriptor, host) ->
-          if (!attachOwnFragments && host.first == bsn) return@forEach
+          if (host.first == bsn) return@forEach
           if (fragment in attached || bundles.none {
               it.bsn == host.first && (host.second?.includes(it.version) != false)
             }) return@forEach
@@ -84,8 +80,8 @@ object CompileService {
           changed = true
         }
       } while (changed)
-      // Fragments already compile after their workspace host. Do not add the reverse edge;
-      // consumers depend on both, while host/fragment source cycles still need a joint compiler.
+      // The resolver can still pull in an own workspace fragment, e.g. through a package the host imports
+      // and the fragment exports. Leave it out too: the fragment compiles after its host.
       val closure = bundles.filter { candidate ->
         !candidate.isWorkspace || fragments.none { (fragment, _, host) ->
           fragment.bsn == candidate.bsn && host.first == bsn
@@ -95,7 +91,7 @@ object CompileService {
       dependencies[bsn] = dependencies[bsn].orEmpty() + closure
         .filter { it.isWorkspace && it.bsn != bsn }
         .map { it.bsn }
-      bsn to bundles.flatMap { it.classPathEntries }
+      bsn to closure.flatMap { it.classPathEntries }
         .map { it.toAbsolutePath().normalize().toString() }.distinct()
     }
     return buildSpecs(plan.copy(workspaceDependencies = dependencies), workspace, classpaths)

@@ -125,9 +125,8 @@ object IjInit {
     if (context.config.bundles.isEmpty()) {
       fail("No bundle entries found in config; add bundles to generate modules.")
     }
-    // A host's module doesn't get its own fragments' dependencies, as in Eclipse PDE.
     val resolution = if (staticClasspath) {
-      resolveCompileClasspaths(context, attachOwnFragments = false)
+      resolveCompileClasspaths(context)
         ?: fail("Could not resolve the compile classpath for --static-classpath")
     } else null
     val projectDir = ensureIjProjectDir(issueRoot)
