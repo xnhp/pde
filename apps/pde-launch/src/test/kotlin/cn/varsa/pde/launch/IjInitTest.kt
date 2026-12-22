@@ -326,9 +326,9 @@ class IjInitTest {
   }
 
   /**
-   * An issue dir with a target (framework, a jar bundle with a source bundle, a directory bundle with a
-   * nested jar) and two workspace bundles: a host requiring both target bundles and shipping lib/own.jar,
-   * and a test fragment of the host.
+   * An issue dir with a target (framework, a jar bundle with a source bundle, a directory bundle with classes,
+   * a nested jar and an asset-only class folder, an asset-only directory bundle with a source bundle) and two
+   * workspace bundles: a host requiring the target bundles and shipping lib/own.jar, and a test fragment of the host.
    */
   private class StaticClasspathFixture {
     val issueDir: Path = Files.createTempDirectory("ij-init-static")
@@ -355,6 +355,8 @@ class IjInitTest {
               <artifact classifier="osgi.bundle" id="org.example.lib" version="1.0.0"/>
               <artifact classifier="osgi.bundle" id="org.example.lib.source" version="1.0.0"/>
               <artifact classifier="osgi.bundle" id="org.example.dir" version="2.0.0"/>
+              <artifact classifier="osgi.bundle" id="org.example.assets" version="1.0.0"/>
+              <artifact classifier="osgi.bundle" id="org.example.assets.source" version="1.0.0"/>
             </artifacts>
           </profile>
         """.trimIndent()
@@ -369,9 +371,22 @@ class IjInitTest {
       Files.createDirectories(dirBundle.resolve("META-INF"))
       Files.createDirectories(dirBundle.resolve("lib"))
       Files.writeString(dirBundle.resolve("lib/inner.jar"), "")
+      Files.createDirectories(dirBundle.resolve("org/example/dir"))
+      Files.writeString(dirBundle.resolve("org/example/dir/Dir.class"), "")
+      Files.createDirectories(dirBundle.resolve("web"))
+      Files.writeString(dirBundle.resolve("web/style.css"), "")
       Files.writeString(
         dirBundle.resolve("META-INF/MANIFEST.MF"),
-        manifest("org.example.dir", "2.0.0", "Bundle-ClassPath: ., lib/inner.jar", "Export-Package: org.example.dir")
+        manifest("org.example.dir", "2.0.0", "Bundle-ClassPath: ., lib/inner.jar, web/", "Export-Package: org.example.dir")
+      )
+      val assetsBundle = plugins.resolve("org.example.assets_1.0.0")
+      Files.createDirectories(assetsBundle.resolve("META-INF"))
+      Files.createDirectories(assetsBundle.resolve("js"))
+      Files.writeString(assetsBundle.resolve("js/app.js"), "")
+      Files.writeString(assetsBundle.resolve("META-INF/MANIFEST.MF"), manifest("org.example.assets", "1.0.0"))
+      bundleJar(
+        "org.example.assets.source_1.0.0.jar", "org.example.assets.source", "1.0.0",
+        "Eclipse-SourceBundle" to "org.example.assets;version=\"1.0.0\""
       )
 
       workspaceBundle(
@@ -379,7 +394,7 @@ class IjInitTest {
         manifest(
           "org.example.host", "1.0.0",
           "Bundle-ClassPath: ., lib/own.jar",
-          "Require-Bundle: org.example.lib, org.example.dir",
+          "Require-Bundle: org.example.lib, org.example.dir, org.example.assets",
           "Export-Package: org.example.host"
         )
       )
@@ -476,6 +491,26 @@ class IjInitTest {
     // The fragment compiles against its host's closure, so it shares the host's libraries.
     val tests = fixture.module("org.example.host.tests")
     assertTrue(tests.contains("name=\"org.example.lib_1.0.0\" level=\"project\""), tests)
+  }
+
+  @Test
+  fun `static classpath leaves out target directory roots without class files`() {
+    val fixture = StaticClasspathFixture()
+
+    IjInit.initIjProjectFromConfig(fixture.configPath, fixture.issueDir, staticClasspath = true)
+
+    // The bundle root with a class file and the nested jar stay; the asset-only class folder goes.
+    val dirLibrary = fixture.library("org_example_dir_2_0_0")
+    val classes = dirLibrary.substringAfter("<CLASSES>").substringBefore("</CLASSES>")
+    assertTrue(classes.contains("org.example.dir_2.0.0\" />"), dirLibrary)
+    assertTrue(classes.contains("org.example.dir_2.0.0/lib/inner.jar!/"), dirLibrary)
+    assertTrue(!classes.contains("web"), dirLibrary)
+    assertTrue(fixture.library("org_example_lib_1_0_0").contains("org.example.lib_1.0.0.jar!/"))
+
+    // A bundle left with no class roots is neither written nor referenced, even though it has a source bundle.
+    assertTrue(!Files.exists(fixture.projectDir.resolve(".idea/libraries/org_example_assets_1_0_0.xml")))
+    val host = fixture.module("org.example.host")
+    assertTrue(!host.contains("org.example.assets"), host)
   }
 
   @Test
