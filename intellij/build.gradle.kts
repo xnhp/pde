@@ -55,6 +55,14 @@ dependencies {
   implementation(project(":remote-test-runner"))
 }
 
+// The IDE ships its own, newer Jackson. On the flat classpath of the platform tests pde-resolver's older one
+// would shadow it and break the IDE's services (remote development fails to dispose a test project for want
+// of JsonFormat.Shape.POJO), so the tests run with the IDE's.
+configurations.testRuntimeClasspath {
+  exclude(group = "com.fasterxml.jackson.core")
+  exclude(group = "com.fasterxml.jackson.module")
+}
+
 // Configure IntelliJ Platform Gradle Plugin - read more: https://plugins.jetbrains.com/docs/intellij/tools-intellij-platform-gradle-plugin-extension.html
 intellijPlatform {
   pluginConfiguration {

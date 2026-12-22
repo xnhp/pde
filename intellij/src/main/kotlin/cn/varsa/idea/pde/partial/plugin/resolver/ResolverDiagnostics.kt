@@ -38,8 +38,10 @@ internal fun formatResolverProblems(scope: String, problems: List<ResolveProblem
   }
 }
 
-internal fun notifyResolverProblems(project: Project, scope: String, result: ResolveResult) {
-  val problems = result.collectProblems()
+internal fun notifyResolverProblems(project: Project, scope: String, result: ResolveResult) =
+  notifyResolverProblems(project, scope, result.collectProblems())
+
+internal fun notifyResolverProblems(project: Project, scope: String, problems: List<ResolveProblem>) {
   if (problems.isEmpty()) return
 
   val message = formatResolverProblems(scope, problems)
