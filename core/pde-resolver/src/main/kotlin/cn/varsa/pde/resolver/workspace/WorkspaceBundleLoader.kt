@@ -47,7 +47,9 @@ object WorkspaceBundleLoader {
       compilerPrefs = compilerPrefs,
       executionEnvironment = executionEnvironment,
       outputDirectory = outputInfo?.directory,
-      outputDirectoryFromBuildProperties = outputInfo?.fromBuildProperties ?: false
+      outputDirectoryFromBuildProperties = outputInfo?.fromBuildProperties ?: false,
+      additionalBundles = buildProps?.getProperty("additional.bundles")
+        ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
     )
   }
 

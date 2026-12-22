@@ -38,6 +38,38 @@ class TargetFileParserContentsTest {
   }
 
   @Test
+  fun parsesImplicitDependencies() {
+    val xml = """
+      <target name="example" sequenceNumber="1">
+        <locations>
+          <location type="InstallableUnit">
+            <unit id="org.example.feature" version="1.2.3"/>
+          </location>
+        </locations>
+        <implicitDependencies>
+          <plugin id="org.example.implicit"/>
+          <plugin id="org.example.versioned" version="2.0.0"/>
+        </implicitDependencies>
+      </target>
+    """.trimIndent()
+    val path = createTempFile(prefix = "target", suffix = ".target")
+    path.writeText(xml)
+
+    assertEquals(
+      listOf(InstallUnitRef("org.example.implicit", null), InstallUnitRef("org.example.versioned", "2.0.0")),
+      TargetFileParser.parseImplicitDependencies(path)
+    )
+  }
+
+  @Test
+  fun noImplicitDependenciesWithoutTheElement() {
+    val path = createTempFile(prefix = "target", suffix = ".target")
+    path.writeText("""<target name="example"><locations/></target>""")
+
+    assertTrue(TargetFileParser.parseImplicitDependencies(path).isEmpty())
+  }
+
+  @Test
   fun skipsInvalidRepositoryLocations() {
     val xml = """
       <target name="example" sequenceNumber="1">

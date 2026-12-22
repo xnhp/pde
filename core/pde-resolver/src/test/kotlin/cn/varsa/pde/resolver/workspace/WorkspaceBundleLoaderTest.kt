@@ -32,6 +32,7 @@ class WorkspaceBundleLoaderTest {
     assertEquals("11", desc.compilerPrefs["org.eclipse.jdt.core.compiler.compliance"])
     assertTrue(desc.outputDirectory?.endsWith("bin/test-output") == true)
     assertTrue(desc.outputDirectoryFromBuildProperties)
+    assertEquals(listOf("org.example.extra", "org.example.other"), desc.additionalBundles)
   }
 
   @Test
@@ -50,6 +51,7 @@ class WorkspaceBundleLoaderTest {
     assertNull(desc.executionEnvironment)
     assertNull(desc.outputDirectory)
     assertEquals(false, desc.outputDirectoryFromBuildProperties)
+    assertTrue(desc.additionalBundles.isEmpty())
   }
 
   private fun createDirBundle(dir: Path) {
@@ -71,6 +73,8 @@ class WorkspaceBundleLoaderTest {
         bin.includes = META-INF/,.,icons/
         bin.excludes = **/*.bak
         output.. = bin/test-output
+        additional.bundles = org.example.extra,\
+                             org.example.other
       """.trimIndent()
     )
     val settings = dir.resolve(".settings").createDirectories()

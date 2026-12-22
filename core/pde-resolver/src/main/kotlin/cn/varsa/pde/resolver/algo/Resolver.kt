@@ -3,12 +3,18 @@ package cn.varsa.pde.resolver.algo
 import cn.varsa.pde.resolver.index.TargetPlatformIndex
 import cn.varsa.pde.resolver.index.ResolvedBundle as TargetResolvedBundle
 import cn.varsa.pde.resolver.manifest.BundleManifest
+import cn.varsa.pde.resolver.manifest.CapabilityClause
 import cn.varsa.pde.resolver.manifest.exportedPackageVersions
 import cn.varsa.pde.resolver.manifest.fragmentHostAndVersionRange
 import cn.varsa.pde.resolver.manifest.importedPackageAndVersion
+import cn.varsa.pde.resolver.manifest.provideCapabilityClauses
+import cn.varsa.pde.resolver.manifest.requireCapabilityClauses
 import cn.varsa.pde.resolver.manifest.requiredBundleAndVersion
 import cn.varsa.pde.resolver.manifest.reexportRequiredBundleAndVersion
+import org.osgi.framework.Constants.FILTER_DIRECTIVE
 import org.osgi.framework.Constants.SYSTEM_BUNDLE_SYMBOLICNAME
+import org.osgi.framework.Filter
+import org.osgi.framework.FrameworkUtil
 import org.osgi.framework.Version
 import org.osgi.framework.VersionRange
 import java.lang.module.ModuleFinder
@@ -28,7 +34,9 @@ data class WorkspaceBundleDescriptor(
   val compilerPrefs: Map<String, String> = emptyMap(),
   val executionEnvironment: String? = null,
   val outputDirectory: Path? = null,
-  val outputDirectoryFromBuildProperties: Boolean = false
+  val outputDirectoryFromBuildProperties: Boolean = false,
+  /** Symbolic names listed in `additional.bundles` of the bundle's `build.properties`. */
+  val additionalBundles: List<String> = emptyList()
 ) {
   data class FragmentHost(val symbolicName: String, val versionRange: VersionRange?)
 }
@@ -40,7 +48,23 @@ data class ResolveOptions(
   /** Exact bundle versions to select when a BSN has multiple matching candidates. */
   val pinnedVersions: Map<String, Version> = emptyMap(),
   /** BSNs, optionally `bsn@version`, to add after normal resolution. */
-  val extraBundles: List<String> = emptyList()
+  val extraBundles: List<String> = emptyList(),
+  /**
+   * When set, the entry's closure also gets what Eclipse PDE's Plug-in Dependencies container adds
+   * beyond the manifest. Compile classpaths only: Eclipse PDE's launch doesn't add these.
+   */
+  val classpathExtras: ClasspathExtras? = null
+)
+
+/**
+ * The compile classpath entries Eclipse PDE adds beyond a bundle's manifest
+ * (RequiredPluginsClasspathContainer): the bundles in [WorkspaceBundleDescriptor.additionalBundles],
+ * the target definition's [implicitDependencies], and the JUnit 5 runtime bundles when the bundle uses
+ * JUnit Jupiter.
+ */
+data class ClasspathExtras(
+  /** Symbolic names from the target definition's `<implicitDependencies>`. */
+  val implicitDependencies: List<String> = emptyList()
 )
 
 enum class BundleOrigin { WORKSPACE, TARGET }
@@ -64,6 +88,21 @@ private fun isProvidedByJdk(pkg: String, range: VersionRange): Boolean =
 
 /** Bundle the launch uses as the OSGi framework; `system.bundle` is its alias in Require-Bundle. */
 private const val FRAMEWORK_SYMBOLICNAME = "org.eclipse.osgi"
+
+// The JUnit bundles of Eclipse PDE's addJunit5RuntimeDependencies, under their Maven Central and
+// Eclipse Orbit symbolic names.
+private val JUNIT_5_9 = Version(5, 9, 0)
+private val BELOW_JUNIT_5_9 = VersionRange("[1.0,5.9)")
+private const val JUNIT4_BUNDLE = "org.junit"
+private val JUNIT_4_VERSION = VersionRange("[4.0,5)")
+private val JUNIT5_RUNTIME_BUNDLES = listOf(
+  "org.junit",
+  "junit-platform-launcher",
+  "org.junit.platform.launcher",
+  "junit-jupiter-engine",
+  "org.junit.jupiter.engine"
+)
+private val JUNIT_JUPITER_API_BUNDLES = setOf("junit-jupiter-api", "org.junit.jupiter.api")
 
 private fun requiredBundleName(bsn: String): String =
   if (bsn == SYSTEM_BUNDLE_SYMBOLICNAME) FRAMEWORK_SYMBOLICNAME else bsn
@@ -393,13 +432,13 @@ object Resolver {
     // from more than one module. A range the JDK cannot satisfy (e.g. javax.xml.parsers
     // [1.3,2.0)) still resolves to a bundle, and a javax.* package the JDK does not export (e.g.
     // javax.servlet) resolves normally. Unsatisfiable JDK-package imports are skipped silently.
-    run {
-      val processed = HashSet<String>()
+    val closureExpanded = HashSet<String>()
+    fun expandClosure() {
       while (true) {
-        val pending = selected.keys.filter { it !in processed }
+        val pending = selected.keys.filter { it !in closureExpanded }
         if (pending.isEmpty()) break
         pending.forEach { bsn ->
-          processed.add(bsn)
+          closureExpanded.add(bsn)
           val cand = selected[bsn] ?: return@forEach
           val manifest = cand.manifest
 
@@ -441,6 +480,131 @@ object Resolver {
             }
         }
       }
+    }
+    expandClosure()
+
+    options.classpathExtras?.let { extras ->
+      // Eclipse PDE's RequiredPluginsClasspathContainer adds these after the manifest's
+      // dependencies, in this order. Each bundle keeps one version: one the manifest closure
+      // already selected stays, where Eclipse PDE could list a second version next to it.
+      fun addExtraBundle(id: String) {
+        val bsn = requiredBundleName(id.trim())
+        if (bsn.isEmpty() || selected.containsKey(bsn)) return
+        // addExtraModel takes PluginRegistry.findModel(id): a workspace bundle, else the highest
+        // version, whatever its range. One it doesn't find is skipped without a problem.
+        select(bsn, null)?.let { selected[bsn] = it }
+      }
+
+      // The bundles Eclipse PDE has added by the time it looks for JUnit (its `added` set): the entry,
+      // its host, the bundles both require with those they re-export, the providers of the packages
+      // both import, and the additional bundles with those they re-export. Not the rest of the closure.
+      fun directBundles(): Set<String> {
+        val direct = linkedSetOf(entrySymbolicName)
+        fun addWithReexports(id: String) {
+          val bsn = requiredBundleName(id.trim())
+          val cand = selected[bsn] ?: return
+          if (!direct.add(bsn)) return
+          cand.manifest.reexportRequiredBundleAndVersion(includeOptional = true).keys.forEach(::addWithReexports)
+        }
+        hostPair?.first?.let(::addWithReexports)
+        requires.keys.forEach(::addWithReexports)
+        entry.additionalBundles.forEach(::addWithReexports)
+        listOfNotNull(entry.manifest, fragmentHostCandidate?.manifest).forEach { manifest ->
+          manifest.importedPackageAndVersion(includeOptional = true)
+            .filterNot { (pkg, range) -> isProvidedByJdk(pkg, range) }
+            .forEach { (pkg, range) ->
+              findProviderForPackage(pkg, range)?.bsn?.takeIf(selected::containsKey)?.let(direct::add)
+            }
+        }
+        return direct
+      }
+
+      fun providesCapability(manifest: BundleManifest, requirement: CapabilityClause, filter: Filter?): Boolean =
+        manifest.provideCapabilityClauses().any { capability ->
+          capability.namespace == requirement.namespace && (filter == null || filter.matches(capability.attribute))
+        }
+
+      // A provider of a Require-Capability requirement: a workspace bundle first, else the highest version.
+      fun findCapabilityProvider(requirement: CapabilityClause, filter: Filter?): Candidate? {
+        if (options.preferWorkspace) {
+          workspace.filter { providesCapability(it.manifest, requirement, filter) }
+            .maxByOrNull { it.manifest.bundleVersion }
+            ?.let { return candidateFromWorkspace(it) }
+        }
+        return target.providersByCapabilityNamespace()[requirement.namespace].orEmpty()
+          .map { (rb, _) -> rb }
+          .distinct()
+          .filter { rb ->
+            val pinned = rb.manifest.bundleSymbolicName?.key?.let(options.pinnedVersions::get)
+            (pinned == null || pinned == rb.manifest.bundleVersion) &&
+              providesCapability(rb.manifest, requirement, filter)
+          }
+          .maxByOrNull { it.manifest.bundleVersion }
+          ?.let { candidateFromTarget(it) }
+      }
+
+      // DependencyManager.findRequirementsClosure with INCLUDE_OPTIONAL_DEPENDENCIES: everything the
+      // roots require, over every wire, so also Require-Capability (from JUnit 5.9 on, junit-jupiter-api
+      // requires its engine that way, and the engine the launcher). A bundle the closure already selected
+      // keeps its version. Without the system bundle, as collectRequirements drops it.
+      fun requirementsClosure(roots: List<Candidate>): List<Candidate> {
+        val reached = LinkedHashMap<String, Candidate>()
+        val queue = ArrayDeque<Candidate>()
+        fun reach(bsn: String, provider: () -> Candidate?) {
+          if (reached.containsKey(bsn)) return
+          val cand = selected[bsn] ?: provider() ?: return
+          reached[bsn] = cand
+          queue += cand
+        }
+        roots.forEach { root -> reach(root.bsn) { root } }
+        while (queue.isNotEmpty()) {
+          val manifest = queue.removeFirst().manifest
+          manifest.fragmentHostAndVersionRange()?.let { (hostBsn, hostRange) ->
+            reach(hostBsn) { select(hostBsn, hostRange) }
+          }
+          manifest.requiredBundleAndVersion(includeOptional = true).forEach { (requiredBsn, range) ->
+            val bsn = requiredBundleName(requiredBsn)
+            reach(bsn) { select(bsn, range) }
+          }
+          manifest.importedPackageAndVersion(includeOptional = true)
+            .filterNot { (pkg, range) -> isProvidedByJdk(pkg, range) }
+            .forEach { (pkg, range) ->
+              findProviderForPackage(pkg, range)?.let { provider -> reach(provider.bsn) { provider } }
+            }
+          manifest.requireCapabilityClauses(includeOptional = true).forEach { requirement ->
+            val filter = requirement.directive[FILTER_DIRECTIVE]?.let {
+              runCatching { FrameworkUtil.createFilter(it) }.getOrNull() ?: return@forEach
+            }
+            if (reached.values.any { providesCapability(it.manifest, requirement, filter) }) return@forEach
+            findCapabilityProvider(requirement, filter)?.let { provider -> reach(provider.bsn) { provider } }
+          }
+        }
+        return reached.values.filter { it.bsn != FRAMEWORK_SYMBOLICNAME }
+      }
+
+      // addJunit5RuntimeDependencies: the bundles JUnit 5 needs to run in Eclipse but not to compile.
+      fun junit5RuntimeBundles(): List<Candidate> {
+        val direct = directBundles()
+        val jupiter = direct.mapNotNull(selected::get)
+          .filter { it.bsn in JUNIT_JUPITER_API_BUNDLES }
+          .maxByOrNull { it.version } ?: return emptyList()
+        val requirements = if (jupiter.version < JUNIT_5_9) {
+          // Below 5.9 the JUnit bundles don't require their engine and launcher in a version.
+          requirementsClosure(JUNIT5_RUNTIME_BUNDLES.mapNotNull { selected[it] ?: select(it, BELOW_JUNIT_5_9) })
+        } else {
+          val junit4 = listOfNotNull(selected[JUNIT4_BUNDLE] ?: select(JUNIT4_BUNDLE, JUNIT_4_VERSION))
+          (requirementsClosure(listOf(jupiter)) + requirementsClosure(junit4)).distinctBy { it.bsn }
+        }
+        // Never extend the classpath of a JUnit bundle.
+        if (requirements.any { it.bsn == entrySymbolicName }) return emptyList()
+        return requirements
+      }
+
+      entry.additionalBundles.forEach(::addExtraBundle)
+      expandClosure()
+      junit5RuntimeBundles().forEach { selected.putIfAbsent(it.bsn, it) }
+      extras.implicitDependencies.forEach(::addExtraBundle)
+      expandClosure()
     }
 
     if (options.whitelistPrefixes.isNotEmpty()) {

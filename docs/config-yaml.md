@@ -119,6 +119,11 @@ tests:
   full text, and `--results-json` carries per-bundle `warningCount`/`infoCount` plus the raw
   compiler output. Language levels stay governed by the BREE and the prefs source/target keys,
   never by the diagnostic pass-through.
+- Like Eclipse PDE's Plug-in Dependencies container, a bundle's compile classpath (`pde compile`,
+  `pde ide-init idea --static-classpath`) also holds, with their dependencies: the bundles listed in
+  `additional.bundles` of its `build.properties`, the target definition's `<implicitDependencies>`,
+  and, when it uses JUnit Jupiter directly, the JUnit 5 runtime bundles (engine, launcher, JUnit 4).
+  `pde run` and `pde test` don't add these.
 - `pde jdtls-init` generates metadata only; it does not compile sources.
 - `pde api-baseline check` reads workspace bundles from config and supports `--baseline-root` overrides.
 - `target.apiBaselineRoot` is used by `pde api-baseline check` when `--baseline-root` is omitted.
