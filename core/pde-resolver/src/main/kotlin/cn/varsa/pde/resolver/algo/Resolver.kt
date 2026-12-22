@@ -559,17 +559,13 @@ object Resolver {
     return entries.distinct()
   }
 
+  /**
+   * The `<bsn>.source` bundle of exactly this version, as Eclipse PDE's
+   * BundleManifestSourceLocationManager matches it: source of another version would show wrong lines.
+   */
   private fun computeTargetSourceEntries(rb: TargetResolvedBundle, target: TargetPlatformIndex): List<Path> {
     val bsn = rb.manifest.bundleSymbolicName?.key ?: return emptyList()
-    val sourceBsn = "$bsn.source"
-    val byBsn = target.bundlesByBsn()[sourceBsn]
-    if (byBsn != null) {
-      val exact = byBsn[rb.manifest.bundleVersion]
-      if (exact != null) return listOf(exact.location.toAbsolutePath().normalize())
-      val latest = byBsn.lastEntry()?.value
-      if (latest != null) return listOf(latest.location.toAbsolutePath().normalize())
-    }
-    val fallback = target.get(sourceBsn)
-    return fallback?.location?.let { listOf(it.toAbsolutePath().normalize()) } ?: emptyList()
+    val exact = target.bundlesByBsn()["$bsn.source"]?.get(rb.manifest.bundleVersion) ?: return emptyList()
+    return listOf(exact.location.toAbsolutePath().normalize())
   }
 }
