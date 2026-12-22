@@ -40,16 +40,34 @@ private val fetchJarsLogger: Logger = Logger.getLogger("cn.varsa.pde.launch.Fetc
 internal data class FetchJarsProject(val dir: Path, val outputDirs: List<Path>)
 
 /**
+ * A directory named like a fetch-jars helper whose `pom.xml` `pde fetch-jars` does not build.
+ *
+ * @property dir the helper directory
+ * @property reason why it is not built, for a warning
+ */
+internal data class SkippedFetchJarsDir(val dir: Path, val reason: String)
+
+/** The fetch-jars helpers under a bundle: those that are built and those that are skipped. */
+internal data class FetchJarsScan(val projects: List<FetchJarsProject>, val skipped: List<SkippedFetchJarsDir>)
+
+/**
  * Finds fetch-jars helper directories under [bundlePath]: directories whose name matches
  * `fetch[_-]*jars` (case-insensitive) and whose `pom.xml` configures the `maven-dependency-plugin`
  * (`copy-dependencies`/`copy`/`unpack`), `maven-shade-plugin` (`shade`) or `maven-assembly-plugin`
- * (`single`). Candidates whose pom does not confirm
- * are logged at FINE and ignored.
+ * (`single`), itself or in one of its `<modules>`. Candidates whose pom does not confirm are logged
+ * at FINE and ignored; [scanFetchJarsDirs] returns them with the reason.
  */
-internal fun discoverFetchJarsProjects(bundlePath: Path): List<FetchJarsProject> {
-  if (!Files.isDirectory(bundlePath)) return emptyList()
+internal fun discoverFetchJarsProjects(bundlePath: Path): List<FetchJarsProject> = scanFetchJarsDirs(bundlePath).projects
+
+/**
+ * Like [discoverFetchJarsProjects], but also returns the helper directories with a `pom.xml` that
+ * are skipped, each with the reason. Directories without a `pom.xml` are not helpers and are left out.
+ */
+internal fun scanFetchJarsDirs(bundlePath: Path): FetchJarsScan {
+  if (!Files.isDirectory(bundlePath)) return FetchJarsScan(emptyList(), emptyList())
 
   val projects = mutableListOf<FetchJarsProject>()
+  val skipped = mutableListOf<SkippedFetchJarsDir>()
   Files.walkFileTree(bundlePath, object : SimpleFileVisitor<Path>() {
     override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
       val name = dir.fileName?.toString().orEmpty()
@@ -57,11 +75,12 @@ internal fun discoverFetchJarsProjects(bundlePath: Path): List<FetchJarsProject>
       if (fetchJarsDirNamePattern.matches(name)) {
         val pom = dir.resolve("pom.xml")
         if (!Files.isRegularFile(pom)) return FileVisitResult.SKIP_SUBTREE
-        val outputDirs = readDependencyPluginOutputDirs(pom)
-        if (outputDirs == null) {
-          fetchJarsLogger.fine("Ignoring ${dir}: pom.xml has no maven-dependency-plugin copy/unpack, maven-shade-plugin shade or maven-assembly-plugin single execution")
-        } else {
-          projects.add(FetchJarsProject(dir, outputDirs))
+        when (val reading = readFetcherPom(pom, mutableSetOf())) {
+          is PomReading.Fetcher -> projects.add(FetchJarsProject(dir, reading.outputDirs))
+          is PomReading.NotFetcher -> {
+            fetchJarsLogger.fine("Ignoring ${dir}: ${reading.reason}")
+            skipped.add(SkippedFetchJarsDir(dir, reading.reason))
+          }
         }
         return FileVisitResult.SKIP_SUBTREE
       }
@@ -69,7 +88,7 @@ internal fun discoverFetchJarsProjects(bundlePath: Path): List<FetchJarsProject>
     }
   })
 
-  return projects
+  return FetchJarsScan(projects, skipped)
 }
 
 /**
@@ -78,24 +97,62 @@ internal fun discoverFetchJarsProjects(bundlePath: Path): List<FetchJarsProject>
 internal fun discoverRunnableFetchJarsDirs(bundlePath: Path): List<Path> =
   discoverFetchJarsProjects(bundlePath).map { it.dir }
 
+private sealed interface PomReading {
+  data class Fetcher(val outputDirs: List<Path>) : PomReading
+  data class NotFetcher(val reason: String) : PomReading
+}
+
+private const val NO_FETCHER_PLUGIN =
+  "no maven-dependency-plugin copy/unpack, maven-shade-plugin shade or maven-assembly-plugin single execution"
+
 /**
- * Parses [pom] and returns the output directories of its jar-fetching plugins (resolved against
- * the pom's directory), or `null` if the pom configures none of them with a jar-producing goal. Poms that cannot be parsed are treated as non-confirming.
+ * Reads [pom] and the poms of its `<modules>`, recursively; [visited] guards against module cycles.
+ * Maven builds an aggregator's modules when run in its directory, so their output directories count
+ * as the aggregator's.
  */
-internal fun readDependencyPluginOutputDirs(pom: Path): List<Path>? {
+private fun readFetcherPom(pom: Path, visited: MutableSet<Path>): PomReading {
+  val normalizedPom = pom.toAbsolutePath().normalize()
+  if (!visited.add(normalizedPom)) return PomReading.NotFetcher("${normalizedPom} is a module of itself")
+
   val document = try {
     DocumentBuilderFactory.newInstance().apply {
       isNamespaceAware = true
       setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-    }.newDocumentBuilder().parse(pom.toFile())
+    }.newDocumentBuilder().parse(normalizedPom.toFile())
   } catch (ex: Exception) {
-    fetchJarsLogger.fine("Ignoring ${pom}: cannot parse (${ex.message})")
-    return null
+    return PomReading.NotFetcher("cannot parse ${normalizedPom} (${ex.message})")
   }
 
+  val fetchDir = normalizedPom.parent
+  val outputDirs = linkedSetOf<Path>()
+  readOwnOutputDirs(document.documentElement)?.forEach { raw ->
+    outputDirs.add(fetchDir.resolve(expandProjectBasedir(raw)).normalize())
+  }
+
+  val modules = document.documentElement.childElement("modules")?.childElements("module").orEmpty()
+    .mapNotNull { it.textContent.trim().takeIf(String::isNotEmpty) }
+  for (module in modules) {
+    val modulePath = fetchDir.resolve(module).normalize()
+    val modulePom = if (Files.isDirectory(modulePath)) modulePath.resolve("pom.xml") else modulePath
+    if (!Files.isRegularFile(modulePom)) {
+      return PomReading.NotFetcher("module '${module}' of ${normalizedPom} has no pom.xml")
+    }
+    when (val reading = readFetcherPom(modulePom, visited)) {
+      is PomReading.Fetcher -> outputDirs.addAll(reading.outputDirs)
+      is PomReading.NotFetcher -> fetchJarsLogger.fine("Module '${module}' of ${normalizedPom} fetches no jars: ${reading.reason}")
+    }
+  }
+
+  if (outputDirs.isNotEmpty()) return PomReading.Fetcher(outputDirs.toList())
+  val where = if (modules.isEmpty()) "pom.xml has" else "neither pom.xml nor its modules (${modules.joinToString(", ")}) have"
+  return PomReading.NotFetcher("$where $NO_FETCHER_PLUGIN")
+}
+
+/** The raw output directories of the jar-fetching plugins [project] itself configures, or `null` if none. */
+private fun readOwnOutputDirs(project: Element): Set<String>? {
   val outputDirs = linkedSetOf<String>()
   var confirmed = false
-  for (plugin in document.documentElement.descendants("plugin")) {
+  for (plugin in project.descendants("plugin")) {
     val fetcher = fetcherPlugins[plugin.childText("artifactId")] ?: continue
     val executions = plugin.childElement("executions")?.childElements("execution").orEmpty()
     val matching = executions.filter { execution ->
@@ -112,10 +169,7 @@ internal fun readDependencyPluginOutputDirs(pom: Path): List<Path>? {
     if (pluginOutputDirs.isEmpty()) pluginOutputDirs.add(fetcher.defaultOutputDir)
     outputDirs.addAll(pluginOutputDirs)
   }
-  if (!confirmed) return null
-
-  val fetchDir = pom.toAbsolutePath().parent
-  return outputDirs.map { raw -> fetchDir.resolve(expandProjectBasedir(raw)).normalize() }
+  return if (confirmed) outputDirs else null
 }
 
 private fun expandProjectBasedir(raw: String): String =

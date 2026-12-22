@@ -53,7 +53,31 @@ private const val SHADE_PLUGIN_POM = """
   </project>
 """
 
-private const val POM_WITHOUT_DEPENDENCY_PLUGIN = """
+/** An aggregator pom.xml (knime-executor's com.knime.enterprise.slave/lib/fetch_jars style) with [modules]. */
+internal fun aggregatorPom(vararg modules: String): String = """
+  <project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
+    <groupId>org.example</groupId><artifactId>uber-jars</artifactId><version>1</version>
+    <packaging>pom</packaging>
+    <modules>${modules.joinToString("") { "<module>$it</module>" }}</modules>
+  </project>
+""".trimIndent()
+
+/** A module pom.xml whose maven-assembly-plugin writes a jar-with-dependencies two levels up, i.e. into `lib/`. */
+internal val ASSEMBLY_MODULE_POM = """
+  <project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
+    <groupId>org.example</groupId><artifactId>uber-jar</artifactId><version>1</version>
+    <build><plugins><plugin>
+      <artifactId>maven-assembly-plugin</artifactId>
+      <executions><execution><phase>package</phase><goals><goal>single</goal></goals>
+        <configuration><outputDirectory>${'$'}{project.basedir}/../..</outputDirectory></configuration>
+      </execution></executions>
+    </plugin></plugins></build>
+  </project>
+"""
+
+internal const val POM_WITHOUT_DEPENDENCY_PLUGIN = """
   <project xmlns="http://maven.apache.org/POM/4.0.0">
     <modelVersion>4.0.0</modelVersion>
     <groupId>org.example</groupId><artifactId>other</artifactId><version>1</version>
@@ -118,6 +142,42 @@ class FetchJarsCheckTest {
 
     assertTrue(discoverFetchJarsProjects(bundleDir).isEmpty())
     assertTrue(findEmptyFetchJarsOutputDirs(bundleDir).isEmpty())
+  }
+
+  @Test
+  fun `aggregator pom is a fetcher with its modules' output dirs`() {
+    val bundleDir = Files.createTempDirectory("fetch-jars-aggregator")
+    val dir = fetchDir(bundleDir, "lib/fetch_jars", aggregatorPom("./artemis", "metrics"))
+    fetchDir(bundleDir, "lib/fetch_jars/artemis", ASSEMBLY_MODULE_POM)
+    fetchDir(bundleDir, "lib/fetch_jars/metrics", ASSEMBLY_MODULE_POM)
+
+    val scan = scanFetchJarsDirs(bundleDir)
+
+    assertEquals(listOf(FetchJarsProject(dir, listOf(bundleDir.resolve("lib")))), scan.projects)
+    assertTrue(scan.skipped.isEmpty(), scan.skipped.toString())
+    assertEquals(listOf(bundleDir.resolve("lib") to dir), findEmptyFetchJarsOutputDirs(bundleDir))
+    Files.writeString(bundleDir.resolve("lib/micrometer-jar-with-dependencies.jar"), "")
+    assertTrue(findEmptyFetchJarsOutputDirs(bundleDir).isEmpty())
+  }
+
+  @Test
+  fun `skipped helpers carry the reason`() {
+    val bundleDir = Files.createTempDirectory("fetch-jars-skipped")
+    val plain = fetchDir(bundleDir, "lib/a/fetch_jars", POM_WITHOUT_DEPENDENCY_PLUGIN)
+    val aggregator = fetchDir(bundleDir, "lib/b/fetch_jars", aggregatorPom("other"))
+    fetchDir(bundleDir, "lib/b/fetch_jars/other", POM_WITHOUT_DEPENDENCY_PLUGIN)
+    val missingModule = fetchDir(bundleDir, "lib/c/fetch_jars", aggregatorPom("gone"))
+    val unparsable = fetchDir(bundleDir, "lib/d/fetch_jars", "<project>")
+
+    val scan = scanFetchJarsDirs(bundleDir)
+
+    assertTrue(scan.projects.isEmpty(), scan.projects.toString())
+    val reasons = scan.skipped.associate { it.dir to it.reason }
+    assertEquals(setOf(plain, aggregator, missingModule, unparsable), reasons.keys)
+    assertTrue(reasons.getValue(plain).startsWith("pom.xml has no maven-dependency-plugin"), reasons.toString())
+    assertTrue(reasons.getValue(aggregator).startsWith("neither pom.xml nor its modules (other) have"), reasons.toString())
+    assertTrue(reasons.getValue(missingModule).startsWith("module 'gone' of"), reasons.toString())
+    assertTrue(reasons.getValue(unparsable).startsWith("cannot parse"), reasons.toString())
   }
 
   @Test

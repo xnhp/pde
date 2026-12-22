@@ -54,9 +54,13 @@ private fun runFetchJars(context: LaunchConfigContext) {
   }
 
   val bundleDirs = resolveBundleDirs(context.baseDir, config)
-  val fetchJarsDirs = bundleDirs.flatMap { discoverRunnableFetchJarsDirs(it) }.distinct().sortedBy { it.toString() }
+  val scans = bundleDirs.map { scanFetchJarsDirs(it) }
+  scans.flatMap { it.skipped }.distinctBy { it.dir }.sortedBy { it.dir.toString() }.forEach { skipped ->
+    System.err.println("Warning: not building ${skipped.dir}: ${skipped.reason}")
+  }
+  val fetchJarsDirs = scans.flatMap { scan -> scan.projects.map { it.dir } }.distinct().sortedBy { it.toString() }
   if (fetchJarsDirs.isEmpty()) {
-    println("No fetch-jars helper directories (fetch_jars, fetch_v*_jars, ... with a maven-dependency/shade/assembly-plugin pom.xml) found.")
+    println("No fetch-jars helper directories (fetch_jars, fetch_v*_jars, ... with a maven-dependency/shade/assembly-plugin pom.xml or module) found.")
     return
   }
 
