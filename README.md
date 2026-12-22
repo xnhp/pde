@@ -170,6 +170,8 @@ names that command, e.g. `Run 'pde target install' first.` Build these messages 
 - IntelliJ/PDE project setup: `pde ide-init idea`
   - `--static-classpath` also writes the classpath `pde compile` resolves into the project: workspace
     dependencies as module dependencies, target bundles as project libraries with their source bundles.
+    Target directories without a `.class` file below them (bundles holding only assets) are left out, and
+    so is a bundle left with no class roots.
     For IntelliJ without pde's plugin (e.g. JetBrains' headless `intellij-server`); the plugin adds these
     itself, so leave the flag off when you use it.
 - JDT LS project setup: `pde ide-init jdtls` (Emacs/Eglot guide: `docs/jdtls-eglot.md`)

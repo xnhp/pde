@@ -266,6 +266,7 @@ object IjInit {
       val self = closure.firstOrNull { it.isWorkspace && it.bsn == bsn } ?: return@mapNotNull null
       self.path.normalized() to closure
     }.toMap()
+    val classRoots = ClassRootFilter()
     return modules.associate { module ->
       val modulePath = module.bundlePath.normalized()
       val closure = closureByPath[modulePath]
@@ -274,16 +275,53 @@ object IjInit {
       }
       val entries = closure.orEmpty()
         .filterNot { it.isWorkspace && it.path.normalized() == modulePath }
-        .map { bundle ->
+        .mapNotNull { bundle ->
           val dependencyModule = if (bundle.isWorkspace) moduleNameByPath[bundle.path.normalized()] else null
           if (dependencyModule != null) {
             Dependency.Module(dependencyModule)
           } else {
-            Dependency.Library(ProjectLibrary("${bundle.bsn}_${bundle.version}", bundle.classPathEntries, bundle.sourceEntries))
+            // A workspace bundle's output folder may be empty until it is compiled, so only target roots are checked.
+            val classes = if (bundle.isWorkspace) bundle.classPathEntries else bundle.classPathEntries.filter(classRoots::keep)
+            if (classes.isEmpty()) {
+              null
+            } else {
+              Dependency.Library(ProjectLibrary("${bundle.bsn}_${bundle.version}", classes, bundle.sourceEntries))
+            }
           }
         }
         .distinct()
       module.moduleName to entries
+    }.also {
+      if (classRoots.dropped > 0) {
+        logger.info("Left out ${classRoots.dropped} target directory roots without class files.")
+      }
+    }
+  }
+
+  /**
+   * Decides whether a target classpath root goes into the project: a directory only if some `.class` file lies
+   * below it, so that unpacked bundles holding only assets (JS, CSS) don't add files for IntelliJ to scan. Jars
+   * and paths that aren't directories stay. Each directory is walked once, up to its first class file.
+   */
+  private class ClassRootFilter {
+    private val hasClasses = mutableMapOf<Path, Boolean>()
+
+    /** The number of distinct directories left out. */
+    val dropped: Int get() = hasClasses.values.count { !it }
+
+    fun keep(root: Path): Boolean {
+      if (!Files.isDirectory(root)) return true
+      return hasClasses.getOrPut(root.toAbsolutePath().normalize()) { containsClassFile(root) }
+    }
+
+    private fun containsClassFile(dir: Path): Boolean = try {
+      Files.walk(dir).use { paths ->
+        paths.anyMatch { it.fileName?.toString()?.endsWith(".class") == true && Files.isRegularFile(it) }
+      }
+    } catch (ex: Exception) {
+      // An unreadable directory stays, as before: leaving out classes is worse than scanning a few files.
+      logger.fine("Could not scan ${dir} for class files: ${ex.message}")
+      true
     }
   }
 
