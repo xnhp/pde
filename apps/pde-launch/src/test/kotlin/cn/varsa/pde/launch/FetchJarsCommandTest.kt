@@ -59,6 +59,55 @@ class FetchJarsCommandTest {
   }
 
   @Test
+  fun `fetch-jars builds an aggregator helper in its own dir and warns about a helper it skips`() {
+    val originalRunner = fetchJarsCommandRunner
+    val baseDir = Files.createTempDirectory("pde-fetch-jars-aggregator-test")
+    val configPath = baseDir.resolve("pde.yaml")
+    val bundleDir = Files.createDirectories(baseDir.resolve("repo/org.example.bundle"))
+    val aggregatorDir = Files.createDirectories(bundleDir.resolve("lib/fetch_jars"))
+    Files.writeString(aggregatorDir.resolve("pom.xml"), aggregatorPom("./artemis", "./metrics"))
+    listOf("artemis", "metrics").forEach { module ->
+      Files.writeString(Files.createDirectories(aggregatorDir.resolve(module)).resolve("pom.xml"), ASSEMBLY_MODULE_POM)
+    }
+    val skippedDir = Files.createDirectories(bundleDir.resolve("other/fetch_jars"))
+    Files.writeString(skippedDir.resolve("pom.xml"), POM_WITHOUT_DEPENDENCY_PLUGIN)
+
+    Files.writeString(
+      configPath,
+      """
+        bundles:
+          - path: repo/org.example.bundle
+      """.trimIndent()
+    )
+
+    val invocations = mutableListOf<Pair<Path, List<String>>>()
+    fetchJarsCommandRunner = { workingDir, command ->
+      invocations.add(workingDir to command)
+      0
+    }
+
+    val out = ByteArrayOutputStream()
+    val err = ByteArrayOutputStream()
+    val savedOut = System.out
+    val savedErr = System.err
+    System.setOut(PrintStream(out))
+    System.setErr(PrintStream(err))
+    try {
+      val exitCode = FetchJarsCommand.main(arrayOf("--config", configPath.toString()))
+      assertEquals(0, exitCode)
+    } finally {
+      System.setOut(savedOut)
+      System.setErr(savedErr)
+      fetchJarsCommandRunner = originalRunner
+    }
+
+    assertEquals(listOf(aggregatorDir.toAbsolutePath().normalize() to listOf("mvn", "clean", "package")), invocations)
+    val warning = err.toString().lines().single { it.startsWith("Warning:") }
+    assertTrue(warning.contains(skippedDir.toAbsolutePath().normalize().toString()), warning)
+    assertTrue(warning.contains("no maven-dependency-plugin"), warning)
+  }
+
+  @Test
   fun `fetch-jars reports when no fetch_jars directories are found`() {
     val originalRunner = fetchJarsCommandRunner
     val baseDir = Files.createTempDirectory("pde-fetch-jars-empty-test")
