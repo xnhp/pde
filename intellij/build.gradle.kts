@@ -64,10 +64,12 @@ configurations.testRuntimeClasspath {
 }
 
 // Configure IntelliJ Platform Gradle Plugin - read more: https://plugins.jetbrains.com/docs/intellij/tools-intellij-platform-gradle-plugin-extension.html
+val pluginVersion = project.version.toString() // set in the root build
+
 intellijPlatform {
   pluginConfiguration {
     name = providers.gradleProperty("pluginName")
-    version = providers.gradleProperty("pluginVersion")
+    version = pluginVersion
 
     // Extract the <!-- Plugin description --> section from README.md and provide for the plugin's manifest
     description = providers.fileContents(layout.projectDirectory.file("README.md")).asText.map {
@@ -84,7 +86,7 @@ intellijPlatform {
 
     val changelog = project.changelog // local variable for configuration cache compatibility
     // Get the latest available change notes from the changelog file
-    changeNotes = providers.gradleProperty("pluginVersion").map { pluginVersion ->
+    changeNotes = providers.provider {
       with(changelog) {
         renderItem(
           (getOrNull(pluginVersion) ?: getUnreleased()).withHeader(false).withEmptySections(false),
@@ -110,7 +112,7 @@ intellijPlatform {
     // The pluginVersion is based on the SemVer (https://semver.org) and supports pre-release labels, like 2.1.7-alpha.3
     // Specify pre-release label to publish the plugin in a custom Release Channel automatically. Read more:
     // https://plugins.jetbrains.com/docs/intellij/deployment.html#specifying-a-release-channel
-    channels = providers.gradleProperty("pluginVersion")
+    channels = providers.provider { pluginVersion }
       .map { listOf(it.substringAfter('-', "").substringBefore('.').ifEmpty { "default" }) }
   }
 
