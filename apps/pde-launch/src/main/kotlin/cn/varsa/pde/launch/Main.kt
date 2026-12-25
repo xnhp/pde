@@ -67,7 +67,7 @@ private val prepareRunPositionals = listOf(
 )
 
 private val testPositionals = listOf(
-  CliPositionalArg(0, "testPos", "Test name/index (optional, repeatable; defaults to all configured tests)", "0..*")
+  CliPositionalArg(0, "testPos", "Test name/index, optionally with #<method> to run one test method (optional, repeatable; defaults to all configured tests)", "0..*")
 )
 
 private val testOptions = listOf(

@@ -1708,7 +1708,25 @@ private fun selectLaunchConfig(
   )
 }
 
-private fun resolveTestEntry(
+/**
+ * Resolve a positional test selector. `<selector>#<method>` selects the entry that `<selector>`
+ * names and narrows it to one test method, as if the entry set `methodName`.
+ */
+internal fun resolveTestEntry(
+  context: LaunchConfigContext,
+  testName: String?
+): TestEntry? {
+  val hash = testName?.lastIndexOf('#') ?: -1
+  if (testName == null || hash < 0) return resolveTestEntryBySelector(context, testName)
+  val method = testName.substring(hash + 1)
+  if (method.isBlank()) {
+    logger.severe("Test '$testName' has no method name after '#'.")
+    return null
+  }
+  return resolveTestEntryBySelector(context, testName.substring(0, hash))?.copy(methodName = method)
+}
+
+private fun resolveTestEntryBySelector(
   context: LaunchConfigContext,
   testName: String?
 ): TestEntry? {
@@ -1765,8 +1783,37 @@ private fun resolveTestEntry(
   return selected
 }
 
-private fun testLabel(entry: TestEntry): String =
-  entry.name ?: entry.className ?: entry.testPluginName ?: "<unnamed>"
+private fun testLabel(entry: TestEntry): String {
+  val label = entry.name ?: entry.className ?: entry.testPluginName ?: "<unnamed>"
+  return if (entry.methodName != null) "$label#${entry.methodName}" else label
+}
+
+/**
+ * Program arguments that look like a test method selection but that the JDT JUnit runner does not
+ * know. The runner skips unknown arguments without a word and then runs the whole class.
+ */
+private val UNSUPPORTED_METHOD_ARGS = setOf("-testname", "-testmethod", "-method", "-methodname")
+
+/** Returns why [entry] cannot be launched as written, or null if it can. */
+internal fun validateTestEntry(entry: TestEntry): String? {
+  val label = testLabel(entry)
+  val lowerArgs = entry.programArgs.map { it.lowercase(Locale.ROOT) }
+  lowerArgs.firstOrNull { it in UNSUPPORTED_METHOD_ARGS }?.let { arg ->
+    return "Test '$label' passes '$arg' in programArgs, which the JUnit runner ignores, so the whole " +
+      "class would run. Select a method with 'methodName: <method>' in the test entry or " +
+      "'pde test <config> <test>#<method>'."
+  }
+  if (entry.methodName != null) {
+    if (entry.className == null) {
+      return "Test '$label' sets methodName but no className."
+    }
+    val conflicting = lowerArgs.firstOrNull { it == "-test" || it == "-classname" || it == "-classnames" }
+    if (conflicting != null) {
+      return "Test '$label' sets methodName and also passes '$conflicting' in programArgs; use one of them."
+    }
+  }
+  return null
+}
 
 internal enum class TestStrategy { ISOLATED, MERGED }
 
@@ -1815,7 +1862,8 @@ private fun testGroupKey(entry: TestEntry, fragmentHosts: Map<String, String>) =
 /**
  * Partition test entries into groups that can each run in a single platform instance, preserving
  * the order in which the groups first appear. Entries without a class name keep their own instance
- * because their launch is open-ended (program args may select the tests instead).
+ * because their launch is open-ended (program args may select the tests instead). So do entries
+ * with a method name: the JUnit runner takes one `-test Class:method` per launch.
  */
 internal fun groupTestEntries(
   entries: List<TestEntry>,
@@ -1824,7 +1872,7 @@ internal fun groupTestEntries(
   val groups = mutableListOf<MutableList<TestEntry>>()
   val indexByKey = linkedMapOf<TestGroupKey, Int>()
   entries.forEach { entry ->
-    if (entry.className == null) {
+    if (entry.className == null || entry.methodName != null) {
       groups += mutableListOf(entry)
       return@forEach
     }
@@ -1873,7 +1921,10 @@ internal fun applyTestEntries(
   }
   val classNames = group.mapNotNull { it.className }
   val classesAlreadyGiven = "-classname" in programArgs || "-classnames" in programArgs
-  if (!classesAlreadyGiven) {
+  if (selected.methodName != null && selected.className != null) {
+    require(group.size == 1) { "A test entry with methodName runs in its own platform instance" }
+    programArgs += listOf("-test", "${selected.className}:${selected.methodName}")
+  } else if (!classesAlreadyGiven) {
     if (classNames.size > 1) {
       programArgs += "-classnames"
       programArgs += classNames
@@ -4266,6 +4317,11 @@ private fun testMain(args: Array<String>): Int {
     loaded.config.tests
   } else {
     requestedTests.map { testName -> resolveTestEntry(loaded, testName) ?: return 2 }
+  }
+  val invalidEntries = selectedEntries.mapNotNull(::validateTestEntry)
+  if (invalidEntries.isNotEmpty()) {
+    invalidEntries.forEach { logger.severe(it) }
+    return 2
   }
 
   val groups = when (strategy) {

@@ -11,12 +11,17 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class TestGroupingTest {
 
   private fun entry(
     name: String,
     className: String? = "org.example.${name}Test",
+    methodName: String? = null,
+    programArgs: List<String> = emptyList(),
     testPluginName: String? = "org.example.host",
     runner: String? = "junit5",
     vmArgs: List<String> = emptyList(),
@@ -26,7 +31,9 @@ class TestGroupingTest {
     name = name,
     testPluginName = testPluginName,
     className = className,
+    methodName = methodName,
     runner = runner,
+    programArgs = programArgs,
     debug = debug,
     vmArgs = vmArgs,
     dataDir = dataDir
@@ -147,6 +154,61 @@ class TestGroupingTest {
       ),
       programArgs
     )
+  }
+
+  @Test
+  fun `an entry with a method name is passed as test class colon method`() {
+    val context = testContext()
+
+    val programArgs = applyTestEntries(context, listOf(entry("a", methodName = "testOne"))).runtime.programArgs
+
+    assertEquals(
+      listOf(
+        "-testpluginname", "org.example.host",
+        "-test", "org.example.aTest:testOne",
+        "-testLoaderClass", "org.eclipse.jdt.internal.junit5.runner.JUnit5TestLoader",
+        "-loaderpluginname", "org.eclipse.jdt.junit5.runtime"
+      ),
+      programArgs
+    )
+  }
+
+  @Test
+  fun `entries with a method name run on their own`() {
+    val entries = listOf(entry("a"), entry("b", methodName = "testOne"), entry("c"))
+
+    val groups = groupTestEntries(entries)
+
+    assertEquals(listOf(listOf("a", "c"), listOf("b")), names(groups))
+  }
+
+  @Test
+  fun `method selection through unknown runner arguments is rejected`() {
+    val error = validateTestEntry(entry("a", programArgs = listOf("-testname", "testOne")))
+
+    assertNotNull(error)
+    assertTrue("methodName" in error, error)
+  }
+
+  @Test
+  fun `a method name needs a class and no competing selection`() {
+    assertNull(validateTestEntry(entry("a", methodName = "testOne")))
+    assertNotNull(validateTestEntry(entry("a", className = null, methodName = "testOne")))
+    assertNotNull(
+      validateTestEntry(entry("a", methodName = "testOne", programArgs = listOf("-classnames", "org.example.bTest")))
+    )
+  }
+
+  @Test
+  fun `a positional selector with a hash narrows the entry to one method`() {
+    val context = testContext().copy(config = LaunchConfig(tests = listOf(entry("a"), entry("b"))))
+
+    val selected = resolveTestEntry(context, "org.example.bTest#testOne")
+
+    assertEquals("b", selected?.name)
+    assertEquals("testOne", selected?.methodName)
+    assertEquals("testTwo", resolveTestEntry(context, "a#testTwo")?.methodName)
+    assertNull(resolveTestEntry(context, "a#"))
   }
 
   @Test

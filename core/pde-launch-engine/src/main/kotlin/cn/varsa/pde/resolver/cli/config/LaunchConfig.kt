@@ -68,6 +68,7 @@ data class TestEntry(
   val name: String? = null,
   val testPluginName: String? = null,
   val className: String? = null,
+  val methodName: String? = null,
   val runner: String? = null,
   val debug: Boolean = false,
   val programArgs: List<String> = emptyList(),

@@ -113,6 +113,12 @@ $defs:
       className:
         type: string
         description: Qualified name of the class containing the tests to be run. Value passed to PDE as `-classname`.
+      methodName:
+        type: string
+        description: >-
+          Name of a single test method in `className` to run instead of the whole class. Passed
+          to the JUnit runner as `-test <className>:<methodName>`. Requires `className`; an entry
+          with a method always runs in its own platform instance.
       runner:
         type: string
         enum: [junit4, junit5]
@@ -127,7 +133,9 @@ $defs:
       programArgs:
         $ref: "#/$defs/stringArray"
         default: []
-        description: Additional PDE test program arguments.
+        description: >-
+          Additional PDE test program arguments. The JUnit runner silently ignores arguments it
+          does not know, so select a method with `methodName`, not with `programArgs`.
       vmArgs:
         $ref: "#/$defs/stringArray"
         default: []
