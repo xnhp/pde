@@ -146,6 +146,11 @@ $ pde test
 
 (Dont forget to compile first e.g. with `pde compile`)
 
+To run a single test method, set `methodName` in the entry or append `#<method>` to the test name:
+`pde test foo#testEnvVarSet`. pde passes this to the JUnit runner as `-test <class>:<method>`. The
+runner ignores program arguments it does not know, so `programArgs: [-testname, ...]` would run the
+whole class; pde rejects that form.
+
 By default every test entry gets its own platform instance, so a suite of many small test classes
 starts the platform once per class. On Windows that startup can dominate: a 20-entry suite took
 7m59s isolated and 25.8s merged. Set `testStrategy: merged` at the top level of `pde.yaml` (or pass

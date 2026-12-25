@@ -66,6 +66,21 @@ tests:
     className: org.knime.gateway.impl.webui.service.GatewayDefaultServiceTests
 ```
 
+### Running one test method
+
+```yaml
+tests:
+  - name: discard-no-retry
+    testPluginName: org.knime.gateway.impl
+    className: org.knime.gateway.impl.BasicJobHandlingTest
+    methodName: testDiscardListenerFailureDoesNotRetry
+```
+
+`pde test pde.yaml <test>#<method>` does the same for one run without editing the entry. Do not
+put the method into `programArgs`: the JUnit runner skips arguments it does not know, so a method
+passed as `-testname` would run the whole class. pde rejects `-testname`, `-testmethod`, `-method`
+and `-methodname` for that reason.
+
 ### Running many test classes in one platform instance
 
 ```yaml
@@ -90,7 +105,7 @@ tests:
   starts the platform once. Entries are compatible when they agree on the resolved test plugin (a
   fragment counts as its host, since a fragment's classes load through its host), `runner`,
   `programArgs`, `vmArgs`, `dataDir`, `configDir`, `workDir` and `debug`; anything else still gets
-  its own instance, as does an entry without a `className`. Merged entries share one JVM, so static
+  its own instance, as does an entry without a `className` or with a `methodName`. Merged entries share one JVM, so static
   state outlives a single test class: a test that passes isolated but fails merged is usually
   leaking state. Override per run with `pde test --merged` or `pde test --isolated`.
 - `--report junit-xml:<path>` covers the whole run. When a run needs several platform instances,

@@ -85,6 +85,8 @@ Run product with `pde launch` or run tests with `pde test`.
 
 Test selection note: `pde test` uses a positional test name (for example `pde test pde.yaml UserDirectoryTest`), not `--name`.
 
+To run one test method, append `#<method>` (`pde test pde.yaml UserDirectoryTest#testResolve`) or set `methodName` in the test entry. Do not pass the method in `programArgs`: the JUnit runner ignores unknown arguments such as `-testname` and would run the whole class.
+
 ## Troubleshooting
 
 Invalid configuration may cause the run to not discover tests, in which the command successfuly completes and reports 0 tests.
