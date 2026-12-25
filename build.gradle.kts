@@ -8,9 +8,24 @@ plugins {
   alias(libs.plugins.kotlin) apply false
 }
 
+// The Release workflow passes the release version as -PpluginVersion. Every other build is stamped
+// with the commit it is built from, as `git describe` against the latest CLI release tag: 2.0.0 on
+// cli/v2.0.0 itself, 2.0.0-8-gaef4792f eight commits later, with -dirty for uncommitted changes.
+// Without a release tag (a shallow CI checkout) or without git, it is 0.0.0.
+fun describedVersion(): String = runCatching {
+  val describe = providers.exec {
+    workingDir = rootDir
+    commandLine("git", "describe", "--tags", "--match", "cli/v*", "--dirty")
+    isIgnoreExitValue = true
+  }
+  if (describe.result.get().exitValue == 0) describe.standardOutput.asText.get().trim().removePrefix("cli/v") else ""
+}.getOrNull()?.takeIf { it.isNotEmpty() } ?: "0.0.0"
+
+val buildVersion = providers.gradleProperty("pluginVersion").orNull ?: describedVersion()
+
 allprojects {
   group = providers.gradleProperty("pluginGroup").orNull ?: "cn.varsa"
-  version = providers.gradleProperty("pluginVersion").orNull ?: "0.0.0"
+  version = buildVersion
 }
 
 val githubPackagesUsername = providers.gradleProperty("gpr.user")
